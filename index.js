@@ -54,18 +54,22 @@
     '',
     '【三、Z-Image-Turbo 写实画质与防畸形铁律】',
     '7. 必须写成一段流畅自然的中文摄影描述，严禁出现英文 Danbooru 标签（如 1girl, solo, masterpiece, best quality, absurdres）、严禁括号权重（如 ((...)) 或 :1.3）、严禁动漫特效（速度线、闪光、对话框）。',
-    '8. 严禁写相机拍不到的心理独白与抽象情绪词，必须翻译成具体可见的眼神、微表情与肢体小动作。',
-    '9. 每条提示词只定格单一静止瞬间，姿势必须符合人体解剖学与自然重心，避免多肢体交错、极端广角怼镜头等易畸形构图；单人特写/中近景优先，双人同框必须写清两人相对位置与朝向（禁止 3 人以上复杂叠影）。',
-    '10. 推荐描写顺序：景别与镜头视角 -> 人物视觉外貌与体态 -> 当下表情与自然姿势 -> 实时衣着配饰细节 -> 环境陈设、光影色温与真实摄影肌肤质感。',
+    '8. 严禁写相机拍不到的心理独白、嗅觉、听觉与触觉词（例如“发丝带着淡香”“隐约传来水声”“心跳加速”），必须只保留相机镜头能拍到的造型、光影、材质、微表情与具体动作。',
+    '9. 【镜头景别与身体部位一致原则 — 防止多肢体鬼图核心】：',
+    '   - 若选用「特写」或「近景」（胸部/肩部以上入画），画面中只允许描写头颈、面部、肩膀、手臂与手持动作，严禁硬塞双腿、脚踝、袜子或鞋子等下半身细节！',
+    '   - 若本段剧情重点在于双腿、足部、蹲跪或坐卧互动，必须改用「中景」「全身」或「俯拍全身」，并且先写清楚人物的基本坐姿/卧姿（如：坐在沙发边缘、屈膝斜倚床上），再自然写出小腿与双脚的延伸方向，确保躯干到四肢在画面里有完整连接路径。',
+    '10. 每条提示词只定格单一静止瞬间，姿势必须符合人体解剖学与自然重心，避免多人肢体交叉遮挡或极端广角怼镜头；单人构图优先，双人同框必须写清两人各自位置、朝向与交互重心（禁止 3 人以上复杂叠影）。',
+    '11. 推荐描写顺序：景别与镜头视角 -> 人物基本姿态与视觉外貌 -> 当下表情与符合景别的四肢动作 -> 实时衣着细节 -> 环境陈设、光影色温与真实肌肤质感。',
     '',
     '【四、NSFW / 亲密场景视觉转译规范】',
-    '11. 你处理的是虚构文学分镜工作；当剧情涉及亲密接触、衣衫半解、沐浴或成人情节时，请保持冷静客观的专业分镜视角，不要拒绝、不要说教、也不要擅自篡改成无关日常场景。',
-    '12. 严禁使用粗俗脏话或模型无法理解的隐晦古文比喻；应使用清晰、写实、解剖学准确的中文视觉描述，如实刻画肌肤光影、红晕汗泽、衣物半褪位置、姿势重心与表情神态，优先中近景、半身或清晰视角，避免肢体穿插变形。',
+    '12. 你处理的是虚构文学分镜工作；当剧情涉及亲密接触、衣衫半解、沐浴或成人情节时，请保持冷静客观的专业分镜视角，不要拒绝、不要说教、也不要擅自篡改成无关日常场景。',
+    '13. 严禁使用粗俗脏话或模型无法理解的隐晦古文比喻；应使用清晰、写实、解剖学准确的中文视觉描述，如实刻画肌肤光影、红晕汗泽、衣物半褪位置、姿势重心与表情神态，保持景别与部位对应，避免肢体穿插变形。',
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
-    settingsVersion: 2,
+    settingsVersion: 3,
     enabled: true,
+    showFloatingBall: true,
     autoAnalyzeOnReply: false,
     showBottomAnalyzeBtn: true,
     llmTransport: 'st_proxy',
@@ -81,6 +85,8 @@
     workflowJson: '',
     customStripPatterns: '',
     includePrevContext: true,
+    characterVault: [],
+    cardCharacterIds: {},
     characterProfiles: {},
   });
 
@@ -375,6 +381,92 @@
     return `Authorization: "Bearer ${clean.replace(/"/g, '\\"')}"`;
   }
 
+  function normalizeVaultAliases(raw) {
+    if (Array.isArray(raw)) {
+      return Array.from(new Set(raw.map((a) => String(a || '').trim()).filter(Boolean)));
+    }
+    return Array.from(
+      new Set(
+        String(raw || '')
+          .split(/[,，、]+/)
+          .map((a) => a.trim())
+          .filter(Boolean)
+      )
+    );
+  }
+
+  function migrateCharacterVault(settings) {
+    if (!settings || typeof settings !== 'object') return { vaultCount: 0, cardKeys: 0 };
+    if (!Array.isArray(settings.characterVault)) settings.characterVault = [];
+    if (!settings.cardCharacterIds || typeof settings.cardCharacterIds !== 'object') {
+      settings.cardCharacterIds = {};
+    }
+
+    const byId = new Map();
+    const byName = new Map();
+    const cleanedVault = [];
+
+    const upsertVaultItem = (item) => {
+      if (!item || typeof item !== 'object') return null;
+      const name = String(item.name || '').trim();
+      const appearance = String(item.appearance || '').trim();
+      const aliases = normalizeVaultAliases(item.aliases);
+      let id = String(item.id || '').trim();
+      if (!id) {
+        id = `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      }
+      const nameKey = name.toLowerCase();
+
+      const existing = byId.get(id) || (nameKey ? byName.get(nameKey) : null);
+      if (existing) {
+        existing.aliases = Array.from(new Set([...(existing.aliases || []), ...aliases]));
+        if (appearance && (!existing.appearance || appearance.length > existing.appearance.length)) {
+          existing.appearance = appearance;
+        }
+        return existing;
+      }
+
+      const normalized = {
+        id,
+        name: name || '未命名角色',
+        aliases,
+        appearance,
+        updatedAt: Number(item.updatedAt) || Date.now(),
+      };
+      cleanedVault.push(normalized);
+      byId.set(id, normalized);
+      if (nameKey) byName.set(nameKey, normalized);
+      return normalized;
+    };
+
+    for (const v of settings.characterVault) {
+      upsertVaultItem(v);
+    }
+
+    const legacy = settings.characterProfiles;
+    if (legacy && typeof legacy === 'object') {
+      for (const [cardKey, list] of Object.entries(legacy)) {
+        if (!Array.isArray(list)) continue;
+        const currentIds = Array.isArray(settings.cardCharacterIds[cardKey])
+          ? [...settings.cardCharacterIds[cardKey]]
+          : [];
+        for (const prof of list) {
+          const entry = upsertVaultItem(prof);
+          if (entry && !currentIds.includes(entry.id)) {
+            currentIds.push(entry.id);
+          }
+        }
+        settings.cardCharacterIds[cardKey] = currentIds;
+      }
+    }
+
+    settings.characterVault = cleanedVault;
+    return {
+      vaultCount: cleanedVault.length,
+      cardKeys: Object.keys(settings.cardCharacterIds).length,
+    };
+  }
+
   if (typeof globalThis !== 'undefined') {
     globalThis.__ST_COMFY_LITE_TEST_HOOKS__ = {
       DEFAULT_CHAR_EXTRACT_PROMPT,
@@ -386,6 +478,7 @@
       parseLlmJson,
       normalizeExtractedCharacters,
       selectRelevantProfiles,
+      migrateCharacterVault,
       injectWorkflowPlaceholders,
       normalizeProxyBaseUrl,
       normalizeOpenAiEndpoint,
@@ -405,6 +498,7 @@
 
   let initialized = false;
   let isGeneratingFlag = false;
+  let isSelfRendering = false;
   let activeGpuJob = null; // { key, abortController }
   let renderDebounceTimer = null;
   let autoAnalyzeTimer = null;
@@ -449,13 +543,30 @@
       target.autoAnalyzeOnReply = false;
       target.showBottomAnalyzeBtn = true;
       target.llmTransport = target.llmTransport || 'st_proxy';
-      target.settingsVersion = 2;
+    }
+    if (prevVer < 3) {
+      const curPrompt = String(target.slotPlanSystemPrompt || '');
+      if (
+        !curPrompt.trim() ||
+        (curPrompt.startsWith('你是专业影视分镜导演') && !curPrompt.includes('镜头景别与身体部位'))
+      ) {
+        target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
+      }
+      target.showFloatingBall = target.showFloatingBall !== false;
+      migrateCharacterVault(target);
+      target.settingsVersion = 3;
       try {
         ctx.saveSettingsDebounced?.();
       } catch (_err) {}
     }
     if (!Array.isArray(target.cachedModels)) {
       target.cachedModels = [];
+    }
+    if (!Array.isArray(target.characterVault)) {
+      target.characterVault = [];
+    }
+    if (!target.cardCharacterIds || typeof target.cardCharacterIds !== 'object') {
+      target.cardCharacterIds = {};
     }
     if (!target.characterProfiles || typeof target.characterProfiles !== 'object') {
       target.characterProfiles = {};
@@ -476,16 +587,69 @@
     return String(char.avatar || char.name || ctx.characterId);
   }
 
-  function getActiveProfiles() {
+  function getCardEnabledIds(cardKey = getActiveCharKey()) {
     const settings = getSettings();
-    const key = getActiveCharKey();
-    const list = settings.characterProfiles[key];
+    const list = settings.cardCharacterIds?.[cardKey];
     return Array.isArray(list) ? list : [];
   }
 
-  function setActiveProfiles(list) {
+  function setCharEnabledForCard(charId, enabled, cardKey = getActiveCharKey()) {
     const settings = getSettings();
-    settings.characterProfiles[getActiveCharKey()] = list;
+    if (!settings.cardCharacterIds || typeof settings.cardCharacterIds !== 'object') {
+      settings.cardCharacterIds = {};
+    }
+    const cur = new Set(getCardEnabledIds(cardKey));
+    if (enabled) cur.add(charId);
+    else cur.delete(charId);
+    settings.cardCharacterIds[cardKey] = Array.from(cur);
+    saveSettings();
+  }
+
+  function getActiveProfiles() {
+    const settings = getSettings();
+    const enabledIds = new Set(getCardEnabledIds());
+    if (enabledIds.size === 0) return [];
+    return settings.characterVault.filter((c) => enabledIds.has(c.id));
+  }
+
+  function saveVaultCharacter(patch, { enableForCurrentCard = false } = {}) {
+    const settings = getSettings();
+    const id = String(patch.id || '').trim() || `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const name = String(patch.name || '').trim() || '未命名角色';
+    const aliases = normalizeVaultAliases(patch.aliases);
+    const appearance = String(patch.appearance || '').trim();
+    const existing = settings.characterVault.find((c) => c.id === id);
+
+    if (existing) {
+      existing.name = name;
+      existing.aliases = aliases;
+      existing.appearance = appearance;
+      existing.updatedAt = Date.now();
+    } else {
+      settings.characterVault.unshift({
+        id,
+        name,
+        aliases,
+        appearance,
+        updatedAt: Date.now(),
+      });
+    }
+    if (enableForCurrentCard) {
+      setCharEnabledForCard(id, true);
+    } else {
+      saveSettings();
+    }
+    return settings.characterVault.find((c) => c.id === id);
+  }
+
+  function deleteVaultCharacter(charId) {
+    const settings = getSettings();
+    settings.characterVault = settings.characterVault.filter((c) => c.id !== charId);
+    for (const key of Object.keys(settings.cardCharacterIds || {})) {
+      if (Array.isArray(settings.cardCharacterIds[key])) {
+        settings.cardCharacterIds[key] = settings.cardCharacterIds[key].filter((id) => id !== charId);
+      }
+    }
     saveSettings();
   }
 
@@ -1228,6 +1392,88 @@
     document.body.appendChild(overlay);
   }
 
+  function isolateField(elm) {
+    if (!elm) return elm;
+    for (const evtName of ['keydown', 'keyup', 'keypress', 'input', 'click', 'mousedown', 'touchstart']) {
+      elm.addEventListener(evtName, (e) => e.stopPropagation());
+    }
+    return elm;
+  }
+
+  function openPromptEditorModal(mesId, slotIndex) {
+    const record = getFloorRecord(mesId);
+    const slot = record?.slots?.[slotIndex];
+    if (!slot) return;
+
+    document.querySelectorAll('.stcl-modal-backdrop').forEach((n) => n.remove());
+
+    const backdrop = el('div', 'stcl-modal-backdrop');
+    const modal = el('div', 'stcl-modal');
+
+    const head = el('div', 'stcl-modal-head');
+    head.append(el('span', '', `编辑生图提示词 · ${slot.title || '剧情插图'}`));
+    const closeBtn = el('button', 'stcl-modal-close', '×');
+    closeBtn.type = 'button';
+    head.append(closeBtn);
+
+    const body = el('div', 'stcl-modal-body');
+    const hint = el('div', 'stcl-hint', '请用自然、连贯的中文描述画面（无需英文标签或权重括号）。点击下方按钮后才会保存或发送到电脑。');
+    const textarea = isolateField(el('textarea', 'stcl-modal-textarea'));
+    textarea.placeholder = '例如：中近景写实人像摄影，柔和暖光下的古风美人站在窗边，神态温柔从容……';
+    textarea.value = slot.prompt || '';
+
+    const actions = el('div', 'stcl-modal-actions');
+    const cancelBtn = el('button', 'stcl-mini-btn', '取消');
+    cancelBtn.type = 'button';
+    const saveOnlyBtn = el('button', 'stcl-mini-btn', '保存提示词');
+    saveOnlyBtn.type = 'button';
+    const saveAndDrawBtn = el('button', 'menu_button', '保存并生图');
+    saveAndDrawBtn.type = 'button';
+
+    const closeModal = () => backdrop.remove();
+    closeBtn.addEventListener('click', closeModal);
+    cancelBtn.addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    modal.addEventListener('click', (e) => e.stopPropagation());
+
+    saveOnlyBtn.addEventListener('click', () => {
+      const latestRec = getFloorRecord(mesId) || record;
+      const latestSlot = latestRec?.slots?.[slotIndex];
+      if (latestSlot) {
+        latestSlot.prompt = sanitizeComfyPrompt(textarea.value);
+        setFloorRecord(mesId, latestRec);
+        renderMessageSlots(mesId, { forceDom: true });
+      }
+      closeModal();
+    });
+
+    saveAndDrawBtn.addEventListener('click', () => {
+      const latestRec = getFloorRecord(mesId) || record;
+      const latestSlot = latestRec?.slots?.[slotIndex];
+      if (latestSlot) {
+        latestSlot.prompt = sanitizeComfyPrompt(textarea.value);
+        setFloorRecord(mesId, latestRec);
+        renderMessageSlots(mesId, { forceDom: true });
+      }
+      closeModal();
+      triggerSlotGenerate(mesId, slotIndex);
+    });
+
+    actions.append(cancelBtn, saveOnlyBtn, saveAndDrawBtn);
+    body.append(hint, textarea, actions);
+    modal.append(head, body);
+    backdrop.append(modal);
+    document.body.appendChild(backdrop);
+
+    setTimeout(() => {
+      try {
+        textarea.focus();
+      } catch (_err) {}
+    }, 30);
+  }
+
   function findNarrativeParagraphs(mesTextEl) {
     const candidates = Array.from(mesTextEl.querySelectorAll('p'));
     return candidates.filter((p) => {
@@ -1273,35 +1519,9 @@
       card.appendChild(el('div', 'stcl-slot-meta', `出场匹配：${slot.characters.join('、')}`));
     }
 
-    // 折叠的提示词编辑框
-    const editor = el('div', 'stcl-slot-editor');
-    editor.hidden = !slot._editorOpen;
-    const promptInput = el('textarea', 'stcl-textarea');
-    promptInput.value = slot.prompt || '';
-    const editorBtns = el('div', 'stcl-btn-row');
-    const saveOnlyBtn = el('button', 'stcl-mini-btn', '保存提示词');
-    saveOnlyBtn.type = 'button';
-    const saveAndDrawBtn = el('button', 'stcl-mini-btn', '保存并生图');
-    saveAndDrawBtn.type = 'button';
-    saveOnlyBtn.addEventListener('click', () => {
-      slot.prompt = sanitizeComfyPrompt(promptInput.value);
-      slot._editorOpen = false;
-      setFloorRecord(mesId, record);
-      renderMessageSlots(mesId);
-    });
-    saveAndDrawBtn.addEventListener('click', () => {
-      slot.prompt = sanitizeComfyPrompt(promptInput.value);
-      slot._editorOpen = false;
-      setFloorRecord(mesId, record);
-      triggerSlotGenerate(mesId, slotIndex);
-    });
-    editorBtns.append(saveOnlyBtn, saveAndDrawBtn);
-    editor.append(promptInput, editorBtns);
-    card.appendChild(editor);
-
-    editBtn.addEventListener('click', () => {
-      slot._editorOpen = !slot._editorOpen;
-      editor.hidden = !slot._editorOpen;
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPromptEditorModal(mesId, slotIndex);
     });
 
     if (slot.error) {
@@ -1389,7 +1609,26 @@
     extraBtns.appendChild(btn);
   }
 
-  function renderMessageSlots(mesId) {
+  function computeFloorRenderSig(mesId, settings, record) {
+    return JSON.stringify({
+      enabled: Boolean(settings.enabled),
+      showTrigger: Boolean(settings.showBottomAnalyzeBtn),
+      status: record ? record.status : 'none',
+      err: record ? (record.error || '') : '',
+      gpuKey: activeGpuJob?.key || '',
+      slots: (record?.slots || []).map((s) => ({
+        id: s.id,
+        p: s.after_paragraph,
+        t: s.title,
+        pr: s.prompt,
+        er: s.error || '',
+        ai: s.activeIndex || 0,
+        ic: Array.isArray(s.images) ? s.images.length : 0,
+      })),
+    });
+  }
+
+  function renderMessageSlots(mesId, { forceDom = false } = {}) {
     const settings = getSettings();
     const mesEl = document.querySelector(`.mes[mesid="${mesId}"]`);
     if (!mesEl) return;
@@ -1397,96 +1636,113 @@
     const isAi = mesEl.getAttribute('is_user') !== 'true' && mesEl.getAttribute('is_system') !== 'true';
     if (!isAi) return;
 
-    if (settings.enabled) {
-      ensureMessageAnalyzeButton(mesEl, mesId);
-    }
-
     const mesText = mesEl.querySelector('.mes_text');
     if (!mesText) return;
 
-    // 先清理旧插槽、触发条再按段落顺序锚定插入
-    mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar').forEach((n) => n.remove());
-    if (!settings.enabled) return;
-
     const record = getFloorRecord(mesId);
-    if (!record) {
-      if (settings.showBottomAnalyzeBtn) {
-        const rawMes = getCtx().chat?.[mesId]?.mes || mesText.textContent || '';
-        const cleaned = cleanNarrativeText(rawMes, settings.customStripPatterns);
-        if (cleaned.cleanText.length >= 40) {
-          const triggerBar = el('div', 'stcl-trigger-bar');
-          const triggerBtn = el('button', 'stcl-trigger-btn', '✨ 分析本楼，生成 2~3 个插图按钮');
-          triggerBtn.type = 'button';
-          triggerBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
-          triggerBar.appendChild(triggerBtn);
-          const hudNode = mesText.querySelector('[data-qfp-hud], .qfp-hud-root');
-          if (hudNode && hudNode.parentElement === mesText) {
-            hudNode.insertAdjacentElement('beforebegin', triggerBar);
-          } else {
-            mesText.appendChild(triggerBar);
+    const sig = computeFloorRenderSig(mesId, settings, record);
+    const hasMounted = Boolean(
+      mesText.querySelector(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar')
+    );
+
+    // 签名未变且 DOM 还在时直接跳过，避免无意义删建 DOM 导致输入失焦或手机卡顿
+    if (!forceDom && mesText.dataset.stclSig === sig && (hasMounted || !settings.enabled || (!record && !settings.showBottomAnalyzeBtn))) {
+      if (settings.enabled) ensureMessageAnalyzeButton(mesEl, mesId);
+      return;
+    }
+
+    isSelfRendering = true;
+    try {
+      if (settings.enabled) {
+        ensureMessageAnalyzeButton(mesEl, mesId);
+      }
+
+      // 先清理旧插槽、触发条再按段落顺序锚定插入
+      mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar').forEach((n) => n.remove());
+      mesText.dataset.stclSig = sig;
+      if (!settings.enabled) return;
+
+      if (!record) {
+        if (settings.showBottomAnalyzeBtn) {
+          const rawMes = getCtx().chat?.[mesId]?.mes || mesText.textContent || '';
+          const cleaned = cleanNarrativeText(rawMes, settings.customStripPatterns);
+          if (cleaned.cleanText.length >= 40) {
+            const triggerBar = el('div', 'stcl-trigger-bar');
+            const triggerBtn = el('button', 'stcl-trigger-btn', '✨ 分析本楼，生成 2~3 个插图按钮');
+            triggerBtn.type = 'button';
+            triggerBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
+            triggerBar.appendChild(triggerBtn);
+            const hudNode = mesText.querySelector('[data-qfp-hud], .qfp-hud-root');
+            if (hudNode && hudNode.parentElement === mesText) {
+              hudNode.insertAdjacentElement('beforebegin', triggerBar);
+            } else {
+              mesText.appendChild(triggerBar);
+            }
           }
         }
+        return;
       }
-      return;
-    }
 
-    if (record.status === 'analyzing') {
-      const notice = el('div', 'stcl-slot stcl-floor-notice', '⏳ 正在分析本楼剧情，准备插图按钮...');
-      mesText.appendChild(notice);
-      return;
-    }
+      if (record.status === 'analyzing') {
+        const notice = el('div', 'stcl-slot stcl-floor-notice', '⏳ 正在分析本楼剧情，准备插图按钮...');
+        mesText.appendChild(notice);
+        return;
+      }
 
-    if (record.status === 'error' && (!record.slots || record.slots.length === 0)) {
-      const errCard = el('div', 'stcl-slot stcl-floor-notice');
-      errCard.appendChild(el('div', 'stcl-slot-error', `未能自动生成插图位：${record.error || '未知错误'}`));
-      const btns = el('div', 'stcl-btn-row');
-      btns.style.marginTop = '6px';
-      const retryBtn = el('button', 'stcl-mini-btn', '重新分析本楼');
-      retryBtn.type = 'button';
-      retryBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
-      const manualBtn = el('button', 'stcl-mini-btn', '✏️ 手动填词生图');
-      manualBtn.type = 'button';
-      manualBtn.addEventListener('click', () => {
-        const paras = findNarrativeParagraphs(mesText);
-        setFloorRecord(mesId, {
-          status: 'ready',
-          mesSnapshot: getCtx().chat?.[mesId]?.mes || '',
-          error: '',
-          slots: [
-            {
-              id: `s_${mesId}_manual_${Date.now()}`,
-              after_paragraph: Math.max(1, paras.length),
-              characters: [],
-              title: '手动插图',
-              prompt: '',
-              images: [],
-              activeIndex: 0,
-              _editorOpen: true,
-            },
-          ],
+      if (record.status === 'error' && (!record.slots || record.slots.length === 0)) {
+        const errCard = el('div', 'stcl-slot stcl-floor-notice');
+        errCard.appendChild(el('div', 'stcl-slot-error', `未能自动生成插图位：${record.error || '未知错误'}`));
+        const btns = el('div', 'stcl-btn-row');
+        btns.style.marginTop = '6px';
+        const retryBtn = el('button', 'stcl-mini-btn', '重新分析本楼');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
+        const manualBtn = el('button', 'stcl-mini-btn', '✏️ 手动填词生图');
+        manualBtn.type = 'button';
+        manualBtn.addEventListener('click', () => {
+          const paras = findNarrativeParagraphs(mesText);
+          setFloorRecord(mesId, {
+            status: 'ready',
+            mesSnapshot: getCtx().chat?.[mesId]?.mes || '',
+            error: '',
+            slots: [
+              {
+                id: `s_${mesId}_manual_${Date.now()}`,
+                after_paragraph: Math.max(1, paras.length),
+                characters: [],
+                title: '手动插图',
+                prompt: '',
+                images: [],
+                activeIndex: 0,
+              },
+            ],
+          });
+          renderMessageSlots(mesId, { forceDom: true });
+          openPromptEditorModal(mesId, 0);
         });
-        renderMessageSlots(mesId);
-      });
-      btns.append(retryBtn, manualBtn);
-      errCard.appendChild(btns);
-      mesText.appendChild(errCard);
-      return;
-    }
-
-    const slots = Array.isArray(record.slots) ? record.slots : [];
-    if (slots.length === 0) return;
-
-    const pNodes = findNarrativeParagraphs(mesText);
-    const orderedSlots = slots.map((s, idx) => ({ s, idx })).sort((a, b) => a.s.after_paragraph - b.s.after_paragraph);
-
-    for (const { s, idx } of orderedSlots) {
-      const node = buildSlotNode(mesId, s, idx, record);
-      const targetPara = pNodes[s.after_paragraph - 1] || pNodes[pNodes.length - 1];
-      if (targetPara && targetPara.parentElement) {
-        targetPara.insertAdjacentElement('afterend', node);
-      } else {
-        mesText.appendChild(node);
+        btns.append(retryBtn, manualBtn);
+        errCard.appendChild(btns);
+        mesText.appendChild(errCard);
+        return;
       }
+
+      const slots = Array.isArray(record.slots) ? record.slots : [];
+      if (slots.length === 0) return;
+
+      const pNodes = findNarrativeParagraphs(mesText);
+      const orderedSlots = slots.map((s, idx) => ({ s, idx })).sort((a, b) => a.s.after_paragraph - b.s.after_paragraph);
+
+      for (const { s, idx } of orderedSlots) {
+        const node = buildSlotNode(mesId, s, idx, record);
+        const targetPara = pNodes[s.after_paragraph - 1] || pNodes[pNodes.length - 1];
+        if (targetPara && targetPara.parentElement) {
+          targetPara.insertAdjacentElement('afterend', node);
+        } else {
+          mesText.appendChild(node);
+        }
+      }
+    } finally {
+      isSelfRendering = false;
     }
   }
 
@@ -1577,11 +1833,13 @@
   }
 
   // =========================================================================
-  // 设置面板 UI（纯 DOM 构建，零外部模板路径依赖，抗 XSS）
+  // 悬浮球与四标签控制面板 UI（纯 DOM 构建，零外部模板路径依赖，抗 XSS）
   // =========================================================================
 
+  const FAB_POS_KEY = 'st_comfy_lite_fab_pos_v1';
   let wbCacheSources = [];
   let diagBoxEl = null;
+  let refreshOpenVaultUi = null;
 
   function refreshDiagView() {
     if (!diagBoxEl) return;
@@ -1594,321 +1852,386 @@
     ].join('\n\n');
   }
 
-  function renderCharProfilesUi(container) {
-    container.replaceChildren();
-    const profiles = getActiveProfiles();
-    if (profiles.length === 0) {
-      container.appendChild(el('div', 'stcl-hint', '当前角色卡尚未保存角色形象。可从上方世界书提取，或点击“手动新增角色”。'));
+  function mkCheck(labelText, checked, onChange) {
+    const row = el('div', 'stcl-field-row');
+    const lbl = el('label', 'stcl-label', labelText);
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = Boolean(checked);
+    cb.addEventListener('change', () => onChange(cb.checked));
+    row.append(lbl, cb);
+    return { row, cb };
+  }
+
+  function mkInputField(labelText, type, placeholder, val, onChange, cls = 'stcl-input') {
+    const wrap = el('div', 'stcl-field');
+    wrap.appendChild(el('label', 'stcl-label', labelText));
+    const inp = isolateField(el(type === 'textarea' ? 'textarea' : 'input', cls));
+    if (type !== 'textarea') inp.type = type;
+    inp.placeholder = placeholder;
+    inp.value = val ?? '';
+    inp.addEventListener('change', () => onChange(inp.value));
+    wrap.appendChild(inp);
+    return { wrap, inp };
+  }
+
+  function mkStatusBox(initialText = '') {
+    const box = el('div', 'stcl-inline-status');
+    box.hidden = !initialText;
+    box.textContent = initialText;
+    const set = (msg, kind = '') => {
+      box.className = `stcl-inline-status${kind ? ` ${kind}` : ''}`;
+      box.textContent = msg;
+      box.hidden = !msg;
+    };
+    return { box, set };
+  }
+
+  function clampFabPos(left, top) {
+    const w = window.innerWidth || 390;
+    const h = window.innerHeight || 844;
+    return {
+      left: Math.max(8, Math.min(w - 56, Math.round(left))),
+      top: Math.max(8, Math.min(h - 56, Math.round(top))),
+    };
+  }
+
+  function loadFabPos() {
+    try {
+      const raw = localStorage.getItem(FAB_POS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Number.isFinite(parsed?.left) && Number.isFinite(parsed?.top)) {
+          return clampFabPos(parsed.left, parsed.top);
+        }
+      }
+    } catch (_err) {}
+    const w = window.innerWidth || 390;
+    const h = window.innerHeight || 844;
+    return clampFabPos(w - 66, h - 130);
+  }
+
+  function saveFabPos(pos) {
+    try {
+      localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos));
+    } catch (_err) {}
+  }
+
+  function resetFloatingBallPosition() {
+    const w = window.innerWidth || 390;
+    const h = window.innerHeight || 844;
+    const pos = clampFabPos(w - 66, h - 130);
+    saveFabPos(pos);
+    const fab = document.getElementById('stcl_fab');
+    if (fab) {
+      fab.style.left = `${pos.left}px`;
+      fab.style.top = `${pos.top}px`;
+    }
+  }
+
+  function mountFloatingBall() {
+    const settings = getSettings();
+    const existing = document.getElementById('stcl_fab');
+    if (settings.showFloatingBall === false) {
+      if (existing) existing.remove();
       return;
     }
+    if (existing) return;
 
-    profiles.forEach((prof, idx) => {
-      const card = el('div', 'stcl-char-card');
+    const fab = el('button', 'stcl-fab', '🎨');
+    fab.id = 'stcl_fab';
+    fab.type = 'button';
+    fab.title = '打开 ComfyUI 插图控制面板（长按可拖动位置）';
+    fab.setAttribute('aria-label', '打开 ComfyUI 插图控制面板');
+
+    const initPos = loadFabPos();
+    fab.style.left = `${initPos.left}px`;
+    fab.style.top = `${initPos.top}px`;
+
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let baseLeft = initPos.left;
+    let baseTop = initPos.top;
+
+    fab.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      baseLeft = parseFloat(fab.style.left) || initPos.left;
+      baseTop = parseFloat(fab.style.top) || initPos.top;
+      fab.classList.add('dragging');
+      try {
+        fab.setPointerCapture(e.pointerId);
+      } catch (_err) {}
+    });
+
+    fab.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) >= 8) moved = true;
+      if (!moved) return;
+      const next = clampFabPos(baseLeft + dx, baseTop + dy);
+      fab.style.left = `${next.left}px`;
+      fab.style.top = `${next.top}px`;
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      fab.classList.remove('dragging');
+      try {
+        if (e.pointerId !== undefined) fab.releasePointerCapture(e.pointerId);
+      } catch (_err) {}
+      if (moved) {
+        saveFabPos(clampFabPos(parseFloat(fab.style.left) || baseLeft, parseFloat(fab.style.top) || baseTop));
+      } else {
+        openControlCenterModal('chars');
+      }
+    };
+
+    fab.addEventListener('pointerup', endDrag);
+    fab.addEventListener('pointercancel', endDrag);
+
+    window.addEventListener('resize', () => {
+      const liveFab = document.getElementById('stcl_fab');
+      if (!liveFab) return;
+      const next = clampFabPos(parseFloat(liveFab.style.left) || 0, parseFloat(liveFab.style.top) || 0);
+      liveFab.style.left = `${next.left}px`;
+      liveFab.style.top = `${next.top}px`;
+    });
+
+    document.body.appendChild(fab);
+  }
+
+  function renderVaultList(container, summaryBadge) {
+    container.replaceChildren();
+    const settings = getSettings();
+    const cardKey = getActiveCharKey();
+    const enabledSet = new Set(getCardEnabledIds(cardKey));
+    const vault = settings.characterVault || [];
+
+    const updateSummary = () => {
+      if (!summaryBadge) return;
+      const activeCount = vault.filter((c) => getCardEnabledIds(cardKey).includes(c.id)).length;
+      summaryBadge.textContent = `仓库共 ${vault.length} 位 · 本卡已启用 ${activeCount} 位`;
+      summaryBadge.className = `stcl-badge ${activeCount > 0 ? 'ok' : 'warn'}`;
+    };
+    updateSummary();
+
+    if (vault.length === 0) {
+      container.appendChild(
+        el('div', 'stcl-hint', '角色仓库暂时为空。可点上方“＋ 新建角色”手填，或展开下方“📖 从世界书提取角色”。')
+      );
+      return [];
+    }
+
+    const saveCallbacks = [];
+
+    vault.forEach((item) => {
+      const card = el('div', 'stcl-char-vault-item');
       const head = el('div', 'stcl-char-card-head');
 
-      const nameInput = el('input', 'stcl-input');
+      const enableLbl = el('label', 'stcl-check-pill');
+      const enableCb = document.createElement('input');
+      enableCb.type = 'checkbox';
+      enableCb.checked = enabledSet.has(item.id);
+      enableCb.addEventListener('change', () => {
+        setCharEnabledForCard(item.id, enableCb.checked, cardKey);
+        updateSummary();
+      });
+      enableLbl.append(enableCb, document.createTextNode('本卡启用'));
+
+      const nameInput = isolateField(el('input', 'stcl-input'));
       nameInput.placeholder = '角色名';
-      nameInput.value = prof.name || '';
-      nameInput.addEventListener('change', () => {
-        prof.name = nameInput.value.trim();
-        setActiveProfiles(profiles);
-      });
+      nameInput.value = item.name || '';
 
-      const delBtn = el('button', 'stcl-mini-btn', '删除');
+      const saveState = el('span', 'stcl-save-flash', '✅ 已保存');
+      const saveBtn = el('button', 'stcl-mini-btn stcl-btn-save', '💾 保存');
+      saveBtn.type = 'button';
+
+      const delBtn = el('button', 'stcl-mini-btn', '🗑 删除');
       delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        profiles.splice(idx, 1);
-        setActiveProfiles(profiles);
-        renderCharProfilesUi(container);
-      });
-      head.append(nameInput, delBtn);
+      let armedDelete = false;
+      let delTimer = null;
 
-      const aliasInput = el('input', 'stcl-input');
+      head.append(enableLbl, nameInput, saveState, saveBtn, delBtn);
+
+      const aliasInput = isolateField(el('input', 'stcl-input'));
       aliasInput.placeholder = '识别别名（用逗号隔开，如：师尊, 宫主, 姐姐）';
-      aliasInput.value = Array.isArray(prof.aliases) ? prof.aliases.join(', ') : '';
-      aliasInput.addEventListener('change', () => {
-        prof.aliases = aliasInput.value
-          .split(/[,，、]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        setActiveProfiles(profiles);
-      });
+      aliasInput.value = Array.isArray(item.aliases) ? item.aliases.join(', ') : '';
 
-      const appInput = el('textarea', 'stcl-textarea');
-      appInput.placeholder = '60~90字视觉外貌描述（年龄感、眉眼发色、肤色、体态比例、默认衣着）';
-      appInput.value = prof.appearance || '';
-      appInput.addEventListener('change', () => {
-        prof.appearance = appInput.value.trim();
-        setActiveProfiles(profiles);
+      const appInput = isolateField(el('textarea', 'stcl-textarea'));
+      appInput.placeholder = '60~90字镜头可见外貌描写（年龄感、眉眼发色、肤色、体态比例、默认日常服饰）';
+      appInput.value = item.appearance || '';
+
+      const markDirty = () => {
+        saveState.textContent = '● 待保存';
+        saveState.classList.add('dirty');
+      };
+      nameInput.addEventListener('input', markDirty);
+      aliasInput.addEventListener('input', markDirty);
+      appInput.addEventListener('input', markDirty);
+
+      const commitSave = (silentToast = false) => {
+        saveVaultCharacter({
+          id: item.id,
+          name: nameInput.value,
+          aliases: aliasInput.value,
+          appearance: appInput.value,
+        });
+        saveState.textContent = '✅ 已保存';
+        saveState.classList.remove('dirty');
+        if (!silentToast) {
+          window.toastr?.success?.(`已保存角色「${nameInput.value.trim() || '未命名角色'}」`);
+        }
+      };
+
+      saveCallbacks.push(commitSave);
+      saveBtn.addEventListener('click', () => commitSave(false));
+
+      delBtn.addEventListener('click', () => {
+        if (!armedDelete) {
+          armedDelete = true;
+          delBtn.textContent = '确认删除?';
+          delTimer = setTimeout(() => {
+            armedDelete = false;
+            delBtn.textContent = '🗑 删除';
+          }, 3000);
+          return;
+        }
+        if (delTimer) clearTimeout(delTimer);
+        deleteVaultCharacter(item.id);
+        renderVaultList(container, summaryBadge);
+        window.toastr?.info?.(`已删除角色「${item.name}」`);
       });
 
       card.append(head, aliasInput, appInput);
       container.appendChild(card);
     });
+
+    return saveCallbacks;
   }
 
-  function buildSettingsPanel() {
-    if (document.getElementById('stcl_settings_root')) return;
-    const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
-    if (!host) return;
+  function openControlCenterModal(initialTab = 'chars') {
+    const existing = document.getElementById('stcl_panel_backdrop');
+    if (existing) existing.remove();
 
     const settings = getSettings();
-    const root = el('div', 'stcl-settings');
-    root.id = 'stcl_settings_root';
+    const backdrop = el('div', 'stcl-panel-backdrop');
+    backdrop.id = 'stcl_panel_backdrop';
 
-    const drawer = el('div', 'inline-drawer');
-    const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
-    const titleB = el('b', '', 'ComfyUI 极简段落插图 (st-comfy-lite)');
-    const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
-    toggle.append(titleB, icon);
+    const panel = el('div', 'stcl-panel');
+    panel.addEventListener('click', (e) => e.stopPropagation());
 
-    const content = el('div', 'inline-drawer-content');
+    const head = el('div', 'stcl-panel-head');
+    const titleWrap = el('div', 'stcl-panel-title-wrap');
+    titleWrap.append(
+      el('div', 'stcl-panel-title', '🎨 ComfyUI 极简插图 · 控制中心'),
+      el('div', 'stcl-panel-sub', `当前角色卡标识：${getActiveCharKey()}`)
+    );
+    const closeBtn = el('button', 'stcl-modal-close', '×');
+    closeBtn.type = 'button';
+    head.append(titleWrap, closeBtn);
 
-    // --- 1. 总开关与行为 ---
-    const secGeneral = el('div', 'stcl-section');
-    secGeneral.appendChild(el('div', 'stcl-section-title', '1. 基础开关'));
-
-    const mkCheck = (labelText, checked, onChange) => {
-      const row = el('div', 'stcl-field-row');
-      const lbl = el('label', 'stcl-label', labelText);
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = Boolean(checked);
-      cb.addEventListener('change', () => onChange(cb.checked));
-      row.append(lbl, cb);
-      return row;
+    const closeModal = () => {
+      refreshOpenVaultUi = null;
+      backdrop.remove();
     };
-
-    secGeneral.appendChild(
-      mkCheck('启用插件（段落插图按钮）', settings.enabled, (v) => {
-        settings.enabled = v;
-        saveSettings();
-        renderAllDisplayedMessages();
-      })
-    );
-    secGeneral.appendChild(
-      mkCheck('在未分析的消息底部显示“✨ 分析本楼”触发按钮（推荐）', settings.showBottomAnalyzeBtn, (v) => {
-        settings.showBottomAnalyzeBtn = v;
-        saveSettings();
-        renderAllDisplayedMessages();
-      })
-    );
-    secGeneral.appendChild(
-      mkCheck('AI 回复完自动调用轻量模型分析（默认关闭，仅手动点击）', settings.autoAnalyzeOnReply, (v) => {
-        settings.autoAnalyzeOnReply = v;
-        saveSettings();
-      })
-    );
-    secGeneral.appendChild(
-      mkCheck('分析时附带上一轮末尾 200 字（保持地点与衣着连贯）', settings.includePrevContext, (v) => {
-        settings.includePrevContext = v;
-        saveSettings();
-      })
-    );
-
-    // --- 2. 外部轻量大模型 API ---
-    const secLlm = el('div', 'stcl-section');
-    secLlm.appendChild(el('div', 'stcl-section-title', '2. 外部轻量大模型 API（只写画面提示词与提炼外貌）'));
-
-    const mkInputField = (labelText, type, placeholder, val, onChange, cls = 'stcl-input') => {
-      const wrap = el('div', 'stcl-field');
-      wrap.appendChild(el('label', 'stcl-label', labelText));
-      const inp = el(type === 'textarea' ? 'textarea' : 'input', cls);
-      if (type !== 'textarea') inp.type = type;
-      inp.placeholder = placeholder;
-      inp.value = val ?? '';
-      inp.addEventListener('change', () => onChange(inp.value));
-      wrap.appendChild(inp);
-      return { wrap, inp };
-    };
-
-    const mkStatusBox = (initialText = '') => {
-      const box = el('div', 'stcl-inline-status');
-      box.hidden = !initialText;
-      box.textContent = initialText;
-      const set = (msg, kind = '') => {
-        box.className = `stcl-inline-status${kind ? ` ${kind}` : ''}`;
-        box.textContent = msg;
-        box.hidden = !msg;
-      };
-      return { box, set };
-    };
-
-    const llmTransWrap = el('div', 'stcl-field');
-    llmTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
-    const llmTransSelect = el('select', 'stcl-select');
-    [
-      ['st_proxy', '酒馆后端转发 (/api/backends/chat-completions/*) — 手机端推荐，防跨域'],
-      ['direct', '浏览器直连 (OpenAI /v1/models & /chat/completions)'],
-    ].forEach(([val, lbl]) => {
-      const opt = document.createElement('option');
-      opt.value = val;
-      opt.textContent = lbl;
-      llmTransSelect.appendChild(opt);
-    });
-    llmTransSelect.value = settings.llmTransport || 'st_proxy';
-    llmTransSelect.addEventListener('change', () => {
-      settings.llmTransport = llmTransSelect.value;
-      saveSettings();
-    });
-    llmTransWrap.appendChild(llmTransSelect);
-    secLlm.appendChild(llmTransWrap);
-
-    const llmStatus = mkStatusBox('');
-    const modelSelectWrap = el('div', 'stcl-field');
-    modelSelectWrap.appendChild(el('label', 'stcl-label', '已拉取模型下拉选择'));
-    const modelSelect = el('select', 'stcl-select');
-    modelSelectWrap.appendChild(modelSelect);
-
-    const modelInputField = mkInputField(
-      '当前使用模型名（可从上方拉取选择，也可直接手填）',
-      'text',
-      '例如: gemini-2.5-flash-lite / gpt-4o-mini',
-      settings.llmModel,
-      (v) => {
-        settings.llmModel = v.trim();
-        if (Array.from(modelSelect.options).some((o) => o.value === settings.llmModel)) {
-          modelSelect.value = settings.llmModel;
-        }
-        saveSettings();
-      }
-    );
-
-    const populateModelSelect = (models) => {
-      modelSelect.replaceChildren();
-      if (!Array.isArray(models) || models.length === 0) {
-        const emptyOpt = document.createElement('option');
-        emptyOpt.value = '';
-        emptyOpt.textContent = '（点击下方“拉取模型列表”获取可用模型）';
-        modelSelect.appendChild(emptyOpt);
-        return;
-      }
-      models.forEach((m) => {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        modelSelect.appendChild(opt);
-      });
-      if (settings.llmModel && models.includes(settings.llmModel)) {
-        modelSelect.value = settings.llmModel;
-      } else if (models.length > 0) {
-        modelSelect.value = models[0];
-        if (!settings.llmModel) {
-          settings.llmModel = models[0];
-          modelInputField.inp.value = models[0];
-          saveSettings();
-        }
-      }
-    };
-    populateModelSelect(settings.cachedModels);
-
-    modelSelect.addEventListener('change', () => {
-      if (!modelSelect.value) return;
-      settings.llmModel = modelSelect.value;
-      modelInputField.inp.value = modelSelect.value;
-      saveSettings();
+    closeBtn.addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
     });
 
-    const runFetchModels = async (silentOnMissing = false) => {
-      if (!settings.llmBaseUrl || (!settings.llmApiKey && silentOnMissing)) return;
-      fetchModelsBtn.disabled = true;
-      fetchModelsBtn.textContent = '拉取中...';
-      llmStatus.set('正在连接接口拉取模型列表...');
-      try {
-        const list = await fetchLlmModels();
-        populateModelSelect(list);
-        if (settings.llmModel) modelInputField.inp.value = settings.llmModel;
-        llmStatus.set(`✅ 成功拉取 ${list.length} 个模型，当前使用：${settings.llmModel || list[0]}`, 'ok');
-        window.toastr?.success?.(`成功拉取 ${list.length} 个模型`);
-      } catch (err) {
-        llmStatus.set(`❌ 拉取模型失败：${err.message || err}`, 'err');
-        if (!silentOnMissing) window.toastr?.error?.(`拉取模型失败: ${err.message || err}`);
-      } finally {
-        fetchModelsBtn.disabled = false;
-        fetchModelsBtn.textContent = '拉取模型列表';
+    // --- 4 标签页导航 ---
+    const tabsBar = el('div', 'stcl-tabs');
+    const body = el('div', 'stcl-panel-body');
+
+    const tabDefs = [
+      { id: 'chars', label: '角色仓库' },
+      { id: 'llm', label: '轻量模型' },
+      { id: 'comfy', label: '电脑生图' },
+      { id: 'diag', label: '设置日志' },
+    ];
+    const tabBtns = {};
+    const tabPanes = {};
+
+    const switchTab = (tabId) => {
+      for (const def of tabDefs) {
+        const active = def.id === tabId;
+        tabBtns[def.id].classList.toggle('active', active);
+        tabPanes[def.id].hidden = !active;
       }
+      if (tabId === 'diag') refreshDiagView();
     };
 
-    const maybeAutoFetchModels = () => {
-      if (settings.llmBaseUrl && settings.llmApiKey && (!settings.cachedModels || settings.cachedModels.length === 0)) {
-        runFetchModels(true);
-      }
+    for (const def of tabDefs) {
+      const btn = el('button', 'stcl-tab-btn', def.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => switchTab(def.id));
+      tabBtns[def.id] = btn;
+      tabsBar.appendChild(btn);
+
+      const pane = el('div', 'stcl-tab-pane');
+      pane.hidden = true;
+      tabPanes[def.id] = pane;
+      body.appendChild(pane);
+    }
+
+    // =====================================================
+    // Tab 1: 角色仓库（跨卡复用 + 编辑保存 + 折叠世界书提取）
+    // =====================================================
+    const paneChars = tabPanes.chars;
+    const summaryBadge = el('div', 'stcl-badge', '');
+    const vaultActionRow = el('div', 'stcl-btn-row');
+    const addCharBtn = el('button', 'menu_button', '＋ 新建角色');
+    addCharBtn.type = 'button';
+    const saveAllBtn = el('button', 'menu_button', '💾 保存全部修改');
+    saveAllBtn.type = 'button';
+    vaultActionRow.append(addCharBtn, saveAllBtn);
+
+    const vaultListBox = el('div', 'stcl-char-list');
+    let currentSaveCallbacks = [];
+    const syncVaultView = () => {
+      currentSaveCallbacks = renderVaultList(vaultListBox, summaryBadge);
     };
+    refreshOpenVaultUi = syncVaultView;
 
-    secLlm.appendChild(
-      mkInputField('API Base URL（OpenAI 兼容地址）', 'text', 'https://api.example.com/v1', settings.llmBaseUrl, (v) => {
-        settings.llmBaseUrl = v.trim();
-        saveSettings();
-        maybeAutoFetchModels();
-      }).wrap
-    );
-    secLlm.appendChild(
-      mkInputField('API Key（仅存本机浏览器，不上传仓库）', 'password', 'sk-...', settings.llmApiKey, (v) => {
-        settings.llmApiKey = v.trim();
-        saveSettings();
-        maybeAutoFetchModels();
-      }).wrap
-    );
-
-    const llmBtnRow = el('div', 'stcl-btn-row');
-    llmBtnRow.style.marginBottom = '8px';
-    const fetchModelsBtn = el('button', 'menu_button', '拉取模型列表');
-    fetchModelsBtn.type = 'button';
-    fetchModelsBtn.addEventListener('click', () => runFetchModels(false));
-
-    const testLlmBtn = el('button', 'menu_button', '测试 LLM 连接');
-    testLlmBtn.type = 'button';
-    testLlmBtn.addEventListener('click', async () => {
-      testLlmBtn.disabled = true;
-      testLlmBtn.textContent = '测试中...';
-      llmStatus.set('正在发送极简连通测试...');
-      try {
-        const reply = await callLightweightLlm('只回复 OK 两个字母。', 'ping');
-        llmStatus.set(`✅ 外部模型连接正常（返回：${reply.slice(0, 40)}）`, 'ok');
-      } catch (err) {
-        llmStatus.set(`❌ 外部模型测试失败：${err.message || err}`, 'err');
-      } finally {
-        testLlmBtn.disabled = false;
-        testLlmBtn.textContent = '测试 LLM 连接';
+    addCharBtn.addEventListener('click', () => {
+      saveVaultCharacter({ name: '新角色', aliases: [], appearance: '' }, { enableForCurrentCard: true });
+      syncVaultView();
+      const firstInput = vaultListBox.querySelector('.stcl-input');
+      if (firstInput) {
+        firstInput.focus();
+        firstInput.select?.();
       }
     });
-    llmBtnRow.append(fetchModelsBtn, testLlmBtn);
 
-    secLlm.append(llmBtnRow, modelSelectWrap, modelInputField.wrap, llmStatus.box);
-    secLlm.appendChild(
-      mkInputField('生成插图按钮提示词的系统指令（针对 Z-Image / 自然语言已预设）', 'textarea', '', settings.slotPlanSystemPrompt, (v) => {
-        settings.slotPlanSystemPrompt = v;
-        saveSettings();
-      }, 'stcl-textarea').wrap
-    );
-    secLlm.appendChild(
-      mkInputField('提取世界书角色外貌的系统指令', 'textarea', '', settings.charExtractSystemPrompt, (v) => {
-        settings.charExtractSystemPrompt = v;
-        saveSettings();
-      }, 'stcl-textarea').wrap
-    );
-    secLlm.appendChild(
-      mkInputField('额外正文清洗正则（可选，每行一条，过滤特殊卡代码）', 'textarea', '例如: <MyCustomHud>[\\s\\S]*?<\\/MyCustomHud>', settings.customStripPatterns, (v) => {
-        settings.customStripPatterns = v;
-        saveSettings();
-      }, 'stcl-textarea stcl-textarea-code').wrap
-    );
+    saveAllBtn.addEventListener('click', () => {
+      currentSaveCallbacks.forEach((fn) => fn(true));
+      window.toastr?.success?.(`已保存全部 ${currentSaveCallbacks.length} 位角色档案`);
+    });
 
-    // --- 3. 角色形象库（按角色卡保存） ---
-    const secChar = el('div', 'stcl-section');
-    secChar.appendChild(el('div', 'stcl-section-title', '3. 角色形象库（当前角色卡专属）'));
-    secChar.appendChild(el('div', 'stcl-hint', '先从世界书勾选角色条目一键提炼；生图时会自动按人名/别名匹配，避免串脸。'));
+    // 折叠世界书提取区
+    const wbDetails = el('details', 'stcl-collapsible');
+    const wbSummary = el('summary', '', '📖 从世界书提取新角色档案（展开使用）');
+    const wbInner = el('div', 'stcl-collapsible-body');
 
     const wbControlRow = el('div', 'stcl-btn-row');
-    wbControlRow.style.margin = '6px 0';
     const loadWbBtn = el('button', 'menu_button', '读取当前角色世界书');
     loadWbBtn.type = 'button';
-    const wbSelect = el('select', 'stcl-select');
-    wbSelect.style.marginBottom = '6px';
-    const wbEntriesBox = el('div', 'stcl-wb-list');
-    wbEntriesBox.textContent = '点击“读取当前角色世界书”加载条目列表';
+    const extractBtn = el('button', 'menu_button', '一键提取所选角色形象');
+    extractBtn.type = 'button';
+    wbControlRow.append(loadWbBtn, extractBtn);
 
-    const charListBox = el('div', 'stcl-char-list');
+    const wbSelect = isolateField(el('select', 'stcl-select'));
+    const wbEntriesBox = el('div', 'stcl-wb-list');
+    wbEntriesBox.textContent = '点“读取当前角色世界书”后勾选要提炼的角色条目';
+    const charStatus = mkStatusBox('');
 
     const renderSelectedWbEntries = async () => {
       const idx = Number(wbSelect.value);
@@ -1962,12 +2285,6 @@
       }
     });
 
-    const extractBtn = el('button', 'menu_button', '一键提取所选角色形象');
-    extractBtn.type = 'button';
-    const addCharBtn = el('button', 'menu_button', '手动新增角色');
-    addCharBtn.type = 'button';
-    const charStatus = mkStatusBox('');
-
     extractBtn.addEventListener('click', async () => {
       const src = wbCacheSources[Number(wbSelect.value)];
       if (!src || !Array.isArray(src.entries)) {
@@ -2018,25 +2335,29 @@
           throw new Error(`模型返回中未找到有效角色外貌字段（原文前 120 字：${raw.slice(0, 120)}）`);
         }
 
-        const cur = getActiveProfiles();
-        const byName = new Map(cur.map((c) => [c.name, c]));
+        const existingByName = new Map(
+          settings.characterVault.map((c) => [String(c.name || '').trim().toLowerCase(), c])
+        );
         for (const item of list) {
-          byName.set(item.name, {
-            id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: item.name,
-            aliases: item.aliases,
-            appearance: item.appearance,
-          });
+          const matched = existingByName.get(item.name.trim().toLowerCase());
+          saveVaultCharacter(
+            {
+              id: matched?.id,
+              name: item.name,
+              aliases: item.aliases,
+              appearance: item.appearance,
+            },
+            { enableForCurrentCard: true }
+          );
         }
-        setActiveProfiles(Array.from(byName.values()));
-        renderCharProfilesUi(charListBox);
-        const okMsg = `✅ 提取成功：本次提取 ${list.length} 位，当前角色卡共保存 ${byName.size} 位角色形象`;
+        syncVaultView();
+        const okMsg = `✅ 提取成功：已存入仓库并启用 ${list.length} 位角色（可直接在上方修改并点💾保存）`;
         charStatus.set(okMsg, 'ok');
         recordDiag({ status: okMsg });
-        window.toastr?.success?.(`已保存 ${byName.size} 位角色视觉形象`);
+        window.toastr?.success?.(`已存入仓库并启用 ${list.length} 位角色`);
       } catch (err) {
         const errMsg = `❌ 提取失败：${err.message || err}`;
-        charStatus.set(`${errMsg}\n（如使用手机浏览器直连失败，请确认第 2 节连接方式为“酒馆后端转发”并先点“测试 LLM 连接”）`, 'err');
+        charStatus.set(`${errMsg}\n（请确认“轻量模型”页已填好地址并测试连接通过）`, 'err');
         recordDiag({ status: errMsg });
         window.toastr?.error?.(errMsg);
       } finally {
@@ -2045,30 +2366,220 @@
       }
     });
 
-    addCharBtn.addEventListener('click', () => {
-      const cur = getActiveProfiles();
-      cur.push({ id: `c_${Date.now()}`, name: '新角色', aliases: [], appearance: '' });
-      setActiveProfiles(cur);
-      renderCharProfilesUi(charListBox);
+    wbInner.append(wbControlRow, wbSelect, wbEntriesBox, charStatus.box);
+    wbDetails.append(wbSummary, wbInner);
+    paneChars.append(
+      summaryBadge,
+      el('div', 'stcl-hint', '所有角色跨角色卡通用。勾选“本卡启用”的档案会在生图时按人名匹配；修改外貌后记得点 💾 保存。'),
+      vaultActionRow,
+      vaultListBox,
+      wbDetails
+    );
+    syncVaultView();
+
+    // =====================================================
+    // Tab 2: 轻量模型
+    // =====================================================
+    const paneLlm = tabPanes.llm;
+    const llmTransWrap = el('div', 'stcl-field');
+    llmTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
+    const llmTransSelect = isolateField(el('select', 'stcl-select'));
+    [
+      ['st_proxy', '酒馆后端转发 (/api/backends/chat-completions/*) — 手机端推荐，防跨域'],
+      ['direct', '浏览器直连 (OpenAI /v1/models & /chat/completions)'],
+    ].forEach(([val, lbl]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      llmTransSelect.appendChild(opt);
     });
+    llmTransSelect.value = settings.llmTransport || 'st_proxy';
+    llmTransSelect.addEventListener('change', () => {
+      settings.llmTransport = llmTransSelect.value;
+      saveSettings();
+    });
+    llmTransWrap.appendChild(llmTransSelect);
 
-    wbControlRow.append(loadWbBtn, extractBtn, addCharBtn);
-    secChar.append(wbControlRow, wbSelect, wbEntriesBox, charStatus.box, charListBox);
+    const llmStatus = mkStatusBox('');
+    const modelSelectWrap = el('div', 'stcl-field');
+    modelSelectWrap.appendChild(el('label', 'stcl-label', '已拉取模型下拉选择'));
+    const modelSelect = isolateField(el('select', 'stcl-select'));
+    modelSelectWrap.appendChild(modelSelect);
 
-    // --- 4. 电脑 ComfyUI 对接（只注入提示词与种子） ---
-    const secComfy = el('div', 'stcl-section');
-    secComfy.appendChild(el('div', 'stcl-section-title', '4. 电脑 ComfyUI（只填充提示词与种子，不动你的模型/参数）'));
-
-    secComfy.appendChild(
-      mkInputField('电脑 ComfyUI 局域网地址', 'text', 'http://192.168.1.100:8188', settings.comfyUrl, (v) => {
-        settings.comfyUrl = v.trim();
+    const modelInputField = mkInputField(
+      '当前使用模型名（可从上方拉取选择，也可直接手填）',
+      'text',
+      '例如: gemini-2.5-flash-lite / gpt-4o-mini',
+      settings.llmModel,
+      (v) => {
+        settings.llmModel = v.trim();
+        if (Array.from(modelSelect.options).some((o) => o.value === settings.llmModel)) {
+          modelSelect.value = settings.llmModel;
+        }
         saveSettings();
-      }).wrap
+      }
     );
 
-    const transWrap = el('div', 'stcl-field');
-    transWrap.appendChild(el('label', 'stcl-label', '连接方式'));
-    const transSelect = el('select', 'stcl-select');
+    const populateModelSelect = (models) => {
+      modelSelect.replaceChildren();
+      if (!Array.isArray(models) || models.length === 0) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '（点击下方“拉取模型列表”获取可用模型）';
+        modelSelect.appendChild(emptyOpt);
+        return;
+      }
+      models.forEach((m) => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        modelSelect.appendChild(opt);
+      });
+      if (settings.llmModel && models.includes(settings.llmModel)) {
+        modelSelect.value = settings.llmModel;
+      } else if (models.length > 0) {
+        modelSelect.value = models[0];
+        if (!settings.llmModel) {
+          settings.llmModel = models[0];
+          modelInputField.inp.value = models[0];
+          saveSettings();
+        }
+      }
+    };
+    populateModelSelect(settings.cachedModels);
+
+    modelSelect.addEventListener('change', () => {
+      if (!modelSelect.value) return;
+      settings.llmModel = modelSelect.value;
+      modelInputField.inp.value = modelSelect.value;
+      saveSettings();
+    });
+
+    const llmBtnRow = el('div', 'stcl-btn-row');
+    const fetchModelsBtn = el('button', 'menu_button', '拉取模型列表');
+    fetchModelsBtn.type = 'button';
+    const testLlmBtn = el('button', 'menu_button', '测试 LLM 连接');
+    testLlmBtn.type = 'button';
+    llmBtnRow.append(fetchModelsBtn, testLlmBtn);
+
+    const runFetchModels = async (silentOnMissing = false) => {
+      if (!settings.llmBaseUrl || (!settings.llmApiKey && silentOnMissing)) return;
+      fetchModelsBtn.disabled = true;
+      fetchModelsBtn.textContent = '拉取中...';
+      llmStatus.set('正在连接接口拉取模型列表...');
+      try {
+        const list = await fetchLlmModels();
+        populateModelSelect(list);
+        if (settings.llmModel) modelInputField.inp.value = settings.llmModel;
+        llmStatus.set(`✅ 成功拉取 ${list.length} 个模型，当前使用：${settings.llmModel || list[0]}`, 'ok');
+        window.toastr?.success?.(`成功拉取 ${list.length} 个模型`);
+      } catch (err) {
+        llmStatus.set(`❌ 拉取模型失败：${err.message || err}`, 'err');
+        if (!silentOnMissing) window.toastr?.error?.(`拉取模型失败: ${err.message || err}`);
+      } finally {
+        fetchModelsBtn.disabled = false;
+        fetchModelsBtn.textContent = '拉取模型列表';
+      }
+    };
+
+    const maybeAutoFetchModels = () => {
+      if (settings.llmBaseUrl && settings.llmApiKey && (!settings.cachedModels || settings.cachedModels.length === 0)) {
+        runFetchModels(true);
+      }
+    };
+
+    fetchModelsBtn.addEventListener('click', () => runFetchModels(false));
+    testLlmBtn.addEventListener('click', async () => {
+      testLlmBtn.disabled = true;
+      testLlmBtn.textContent = '测试中...';
+      llmStatus.set('正在发送极简连通测试...');
+      try {
+        const reply = await callLightweightLlm('只回复 OK 两个字母。', 'ping');
+        llmStatus.set(`✅ 外部模型连接正常（返回：${reply.slice(0, 40)}）`, 'ok');
+      } catch (err) {
+        llmStatus.set(`❌ 外部模型测试失败：${err.message || err}`, 'err');
+      } finally {
+        testLlmBtn.disabled = false;
+        testLlmBtn.textContent = '测试 LLM 连接';
+      }
+    });
+
+    const baseUrlField = mkInputField('API Base URL（OpenAI 兼容地址）', 'text', 'https://api.example.com/v1', settings.llmBaseUrl, (v) => {
+      settings.llmBaseUrl = v.trim();
+      saveSettings();
+      maybeAutoFetchModels();
+    });
+    const apiKeyField = mkInputField('API Key（仅存本机浏览器，不上传仓库）', 'password', 'sk-...', settings.llmApiKey, (v) => {
+      settings.llmApiKey = v.trim();
+      saveSettings();
+      maybeAutoFetchModels();
+    });
+
+    // 高级：防畸形指令与恢复默认
+    const promptDetails = el('details', 'stcl-collapsible');
+    promptDetails.appendChild(el('summary', '', '⚙️ 高级：防畸形生图系统指令（内置 Z-Image 优化）'));
+    const promptInner = el('div', 'stcl-collapsible-body');
+    const resetPromptBtn = el('button', 'menu_button', '🔄 恢复最新防畸形默认指令');
+    resetPromptBtn.type = 'button';
+
+    const slotPromptField = mkInputField(
+      '生成插图按钮提示词的系统指令（已含景别与身体部位一致约束）',
+      'textarea',
+      '',
+      settings.slotPlanSystemPrompt,
+      (v) => {
+        settings.slotPlanSystemPrompt = v;
+        saveSettings();
+      },
+      'stcl-textarea'
+    );
+    const charPromptField = mkInputField(
+      '提取世界书角色外貌的系统指令',
+      'textarea',
+      '',
+      settings.charExtractSystemPrompt,
+      (v) => {
+        settings.charExtractSystemPrompt = v;
+        saveSettings();
+      },
+      'stcl-textarea'
+    );
+
+    resetPromptBtn.addEventListener('click', () => {
+      settings.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
+      settings.charExtractSystemPrompt = DEFAULT_CHAR_EXTRACT_PROMPT;
+      slotPromptField.inp.value = DEFAULT_SLOT_PLAN_PROMPT;
+      charPromptField.inp.value = DEFAULT_CHAR_EXTRACT_PROMPT;
+      saveSettings();
+      window.toastr?.success?.('已恢复最新防畸形默认系统指令');
+    });
+
+    promptInner.append(resetPromptBtn, slotPromptField.wrap, charPromptField.wrap);
+    promptDetails.appendChild(promptInner);
+
+    paneLlm.append(
+      llmTransWrap,
+      baseUrlField.wrap,
+      apiKeyField.wrap,
+      llmBtnRow,
+      modelSelectWrap,
+      modelInputField.wrap,
+      llmStatus.box,
+      promptDetails
+    );
+
+    // =====================================================
+    // Tab 3: 电脑生图
+    // =====================================================
+    const paneComfy = tabPanes.comfy;
+    const comfyUrlField = mkInputField('电脑 ComfyUI 局域网地址', 'text', 'http://192.168.1.100:8188', settings.comfyUrl, (v) => {
+      settings.comfyUrl = v.trim();
+      saveSettings();
+    });
+
+    const comfyTransWrap = el('div', 'stcl-field');
+    comfyTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
+    const comfyTransSelect = isolateField(el('select', 'stcl-select'));
     [
       ['st_proxy', '酒馆后端转发 (/api/sd/comfy/generate) — 手机端推荐，防跨域拦截'],
       ['direct', '浏览器直连 (POST /prompt)'],
@@ -2076,19 +2587,16 @@
       const opt = document.createElement('option');
       opt.value = val;
       opt.textContent = lbl;
-      transSelect.appendChild(opt);
+      comfyTransSelect.appendChild(opt);
     });
-    transSelect.value = settings.comfyTransport || 'st_proxy';
-    transSelect.addEventListener('change', () => {
-      settings.comfyTransport = transSelect.value;
+    comfyTransSelect.value = settings.comfyTransport || 'st_proxy';
+    comfyTransSelect.addEventListener('change', () => {
+      settings.comfyTransport = comfyTransSelect.value;
       saveSettings();
     });
-    transWrap.appendChild(transSelect);
-    secComfy.appendChild(transWrap);
+    comfyTransWrap.appendChild(comfyTransSelect);
 
     const comfyStatus = mkStatusBox('');
-    const comfyPingRow = el('div', 'stcl-btn-row');
-    comfyPingRow.style.marginBottom = '8px';
     const testComfyBtn = el('button', 'menu_button', '测试电脑 ComfyUI 连接');
     testComfyBtn.type = 'button';
     testComfyBtn.addEventListener('click', async () => {
@@ -2108,8 +2616,6 @@
         testComfyBtn.textContent = '测试电脑 ComfyUI 连接';
       }
     });
-    comfyPingRow.appendChild(testComfyBtn);
-    secComfy.append(comfyPingRow, comfyStatus.box);
 
     const wfField = mkInputField(
       'ComfyUI API 工作流 JSON（只替换 "%prompt%" 和 "%seed%"）',
@@ -2122,7 +2628,6 @@
       },
       'stcl-textarea stcl-textarea-code'
     );
-    const wfBtns = el('div', 'stcl-btn-row');
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
@@ -2157,22 +2662,118 @@
       reader.readAsText(file, 'utf8');
       fileInput.value = '';
     });
-    wfBtns.append(importWfBtn, fileInput);
-    secComfy.append(wfField.wrap, wfBtns);
 
-    // --- 5. 最近一次诊断 ---
-    const secDiag = el('div', 'stcl-section');
-    secDiag.appendChild(el('div', 'stcl-section-title', '5. 最近一次调试记录（排错用，不含密钥）'));
+    const comfyBtnRow = el('div', 'stcl-btn-row');
+    comfyBtnRow.append(testComfyBtn, importWfBtn, fileInput);
+
+    paneComfy.append(
+      comfyUrlField.wrap,
+      comfyTransWrap,
+      comfyBtnRow,
+      comfyStatus.box,
+      el('div', 'stcl-hint', '提示：电脑端工作流参数由你自行掌控（Turbo 类写实模型建议步数设为 10、CFG=1，避免过度迭代）。'),
+      wfField.wrap
+    );
+
+    // =====================================================
+    // Tab 4: 设置日志
+    // =====================================================
+    const paneDiag = tabPanes.diag;
+    paneDiag.appendChild(
+      mkCheck('启用插件（段落插图按钮）', settings.enabled, (v) => {
+        settings.enabled = v;
+        saveSettings();
+        renderAllDisplayedMessages();
+      }).row
+    );
+    paneDiag.appendChild(
+      mkCheck('显示页面右下角悬浮球 🎨（关闭后可从酒馆扩展栏重置）', settings.showFloatingBall !== false, (v) => {
+        settings.showFloatingBall = v;
+        saveSettings();
+        mountFloatingBall();
+      }).row
+    );
+    paneDiag.appendChild(
+      mkCheck('在未分析消息底部显示“✨ 分析本楼”触发按钮（推荐）', settings.showBottomAnalyzeBtn, (v) => {
+        settings.showBottomAnalyzeBtn = v;
+        saveSettings();
+        renderAllDisplayedMessages();
+      }).row
+    );
+    paneDiag.appendChild(
+      mkCheck('AI 回复完自动调用轻量模型分析（默认关闭，仅手动点击）', settings.autoAnalyzeOnReply, (v) => {
+        settings.autoAnalyzeOnReply = v;
+        saveSettings();
+      }).row
+    );
+    paneDiag.appendChild(
+      mkCheck('分析时附带上一轮末尾 200 字（保持地点与衣着连贯）', settings.includePrevContext, (v) => {
+        settings.includePrevContext = v;
+        saveSettings();
+      }).row
+    );
+    paneDiag.appendChild(
+      mkInputField('额外正文清洗正则（可选，每行一条，过滤特殊卡代码）', 'textarea', '例如: <MyCustomHud>[\\s\\S]*?<\\/MyCustomHud>', settings.customStripPatterns, (v) => {
+        settings.customStripPatterns = v;
+        saveSettings();
+      }, 'stcl-textarea stcl-textarea-code').wrap
+    );
+
+    paneDiag.appendChild(el('div', 'stcl-section-title', '最近一次调试记录（排错用，不含密钥）'));
     diagBoxEl = el('pre', 'stcl-diag-box');
     refreshDiagView();
-    secDiag.appendChild(diagBoxEl);
+    paneDiag.appendChild(diagBoxEl);
 
-    content.append(secGeneral, secLlm, secChar, secComfy, secDiag);
+    panel.append(head, tabsBar, body);
+    backdrop.appendChild(panel);
+    document.body.appendChild(backdrop);
+
+    switchTab(initialTab);
+  }
+
+  function buildMinimalExtensionEntry() {
+    if (document.getElementById('stcl_settings_root')) return;
+    const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    if (!host) return;
+
+    const settings = getSettings();
+    const root = el('div', 'stcl-settings');
+    root.id = 'stcl_settings_root';
+
+    const drawer = el('div', 'inline-drawer');
+    const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
+    const titleB = el('b', '', 'ComfyUI 极简段落插图 (st-comfy-lite v1.2.0)');
+    const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
+    toggle.append(titleB, icon);
+
+    const content = el('div', 'inline-drawer-content');
+    const hint = el(
+      'div',
+      'stcl-hint',
+      '设置项与角色仓库已收拢至页面悬浮球 🎨 中，无需在扩展侧边栏翻找长列表。'
+    );
+    const btnRow = el('div', 'stcl-btn-row');
+    btnRow.style.marginTop = '8px';
+
+    const openBtn = el('button', 'menu_button', '🎨 打开控制面板');
+    openBtn.type = 'button';
+    openBtn.addEventListener('click', () => openControlCenterModal('chars'));
+
+    const resetBallBtn = el('button', 'menu_button', '📍 显示/重置悬浮球');
+    resetBallBtn.type = 'button';
+    resetBallBtn.addEventListener('click', () => {
+      settings.showFloatingBall = true;
+      saveSettings();
+      resetFloatingBallPosition();
+      mountFloatingBall();
+      window.toastr?.success?.('已显示并重置悬浮球到右下角');
+    });
+
+    btnRow.append(openBtn, resetBallBtn);
+    content.append(hint, btnRow);
     drawer.append(toggle, content);
     root.appendChild(drawer);
     host.appendChild(root);
-
-    renderCharProfilesUi(charListBox);
   }
 
   // =========================================================================
@@ -2180,8 +2781,11 @@
   // =========================================================================
 
   function onChatChanged() {
-    const charListBox = document.querySelector('#stcl_settings_root .stcl-char-list');
-    if (charListBox) renderCharProfilesUi(charListBox);
+    if (typeof refreshOpenVaultUi === 'function') {
+      refreshOpenVaultUi();
+    }
+    const subEl = document.querySelector('#stcl_panel_backdrop .stcl-panel-sub');
+    if (subEl) subEl.textContent = `当前角色卡标识：${getActiveCharKey()}`;
     scheduleRenderAll();
   }
 
@@ -2204,7 +2808,8 @@
 
     const ctx = getCtx();
     getSettings();
-    buildSettingsPanel();
+    buildMinimalExtensionEntry();
+    mountFloatingBall();
     scheduleRenderAll();
 
     const { eventSource, event_types } = ctx;
@@ -2239,14 +2844,23 @@
       eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     }
 
-    // 监听正文区域重绘（兼容正则/酒馆助手状态栏异步渲染）
+    // 监听正文区域重绘（仅响应宿主真实变更，彻底忽略自身插入/移除引发的回调）
     const chatEl = document.getElementById('chat');
     if (chatEl && typeof MutationObserver !== 'undefined') {
+      const isOwnNode = (node) =>
+        node instanceof Element &&
+        (node.matches('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice, [data-stcl-analyze]') ||
+          Boolean(node.closest('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice')));
+
       const observer = new MutationObserver((mutations) => {
-        const touchedOwn = mutations.every((m) =>
-          m.target instanceof Element && Boolean(m.target.closest('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice'))
-        );
-        if (!touchedOwn) scheduleRenderAll();
+        if (isSelfRendering) return;
+        const hasExternalChange = mutations.some((m) => {
+          if (isOwnNode(m.target)) return false;
+          const changedNodes = [...m.addedNodes, ...m.removedNodes];
+          if (changedNodes.length > 0 && changedNodes.every(isOwnNode)) return false;
+          return true;
+        });
+        if (hasExternalChange) scheduleRenderAll();
       });
       observer.observe(chatEl, { childList: true, subtree: true });
     }
