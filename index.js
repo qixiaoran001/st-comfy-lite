@@ -64,12 +64,16 @@
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
+    settingsVersion: 2,
     enabled: true,
-    autoAnalyzeOnReply: true,
+    autoAnalyzeOnReply: false,
+    showBottomAnalyzeBtn: true,
+    llmTransport: 'st_proxy',
     llmBaseUrl: '',
     llmApiKey: '',
     llmModel: '',
     llmTemperature: 0.5,
+    cachedModels: [],
     charExtractSystemPrompt: DEFAULT_CHAR_EXTRACT_PROMPT,
     slotPlanSystemPrompt: DEFAULT_SLOT_PLAN_PROMPT,
     comfyUrl: '',
@@ -226,11 +230,17 @@
     if (!rawText || typeof rawText !== 'string') {
       throw new Error('外部模型返回为空');
     }
-    const trimmed = rawText.trim();
+    // 先剥离推理模型的 <think> / <thinking> 思考块，防止里面的花括号干扰正文 JSON 提取
+    const stripped = rawText
+      .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
+      .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, '')
+      .trim();
+    const trimmed = stripped || rawText.trim();
+
     try {
       return JSON.parse(trimmed);
     } catch (_e1) {
-      // 尝试提取代码块里的 JSON
+      // 尝试提取围栏代码块里的 JSON
       const fencedRe = new RegExp('```(?:json)?\\s*([\\s\\S]*?)\\s*```', 'i');
       const fencedMatch = trimmed.match(fencedRe);
       if (fencedMatch && fencedMatch[1]) {
@@ -238,16 +248,57 @@
           return JSON.parse(fencedMatch[1].trim());
         } catch (_e2) {}
       }
-      // 提取最外层花括号 JSON
-      const start = trimmed.indexOf('{');
-      const end = trimmed.lastIndexOf('}');
-      if (start !== -1 && end > start) {
+      // 判断先出现 '[' 还是 '{'，同时兼容纯数组与对象返回
+      const objStart = trimmed.indexOf('{');
+      const objEnd = trimmed.lastIndexOf('}');
+      const arrStart = trimmed.indexOf('[');
+      const arrEnd = trimmed.lastIndexOf(']');
+      const candidates = [];
+      if (arrStart !== -1 && arrEnd > arrStart && (objStart === -1 || arrStart < objStart)) {
+        candidates.push(trimmed.slice(arrStart, arrEnd + 1));
+      }
+      if (objStart !== -1 && objEnd > objStart) {
+        candidates.push(trimmed.slice(objStart, objEnd + 1));
+      }
+      if (arrStart !== -1 && arrEnd > arrStart) {
+        candidates.push(trimmed.slice(arrStart, arrEnd + 1));
+      }
+      for (const cand of candidates) {
         try {
-          return JSON.parse(trimmed.slice(start, end + 1));
+          return JSON.parse(cand);
         } catch (_e3) {}
       }
       throw new Error(`外部模型输出不是合法 JSON（原文前 120 字：${trimmed.slice(0, 120)}）`);
     }
+  }
+
+  function normalizeExtractedCharacters(parsed) {
+    let rawList = [];
+    if (Array.isArray(parsed)) {
+      rawList = parsed;
+    } else if (Array.isArray(parsed?.characters)) {
+      rawList = parsed.characters;
+    } else if (Array.isArray(parsed?.data)) {
+      rawList = parsed.data;
+    } else if (Array.isArray(parsed?.roles)) {
+      rawList = parsed.roles;
+    } else if (parsed && typeof parsed === 'object' && (parsed.name || parsed['角色名'])) {
+      rawList = [parsed];
+    }
+    const result = [];
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name || item['角色名'] || item['姓名'] || '').trim();
+      const rawApp = item.appearance || item['外貌'] || item['形象'] || item.description || '';
+      const appearance = sanitizeComfyPrompt(String(rawApp));
+      if (!name || !appearance) continue;
+      const rawAliases = item.aliases || item['别名'] || item['称呼'] || [];
+      const aliases = Array.isArray(rawAliases)
+        ? rawAliases.map((a) => String(a).trim()).filter(Boolean)
+        : String(rawAliases).split(/[,，、]+/).map((a) => a.trim()).filter(Boolean);
+      result.push({ name, aliases, appearance });
+    }
+    return result;
   }
 
   function selectRelevantProfiles(profiles, cleanText) {
@@ -297,12 +348,31 @@
     };
   }
 
+  function normalizeProxyBaseUrl(rawBaseUrl) {
+    let trimmed = String(rawBaseUrl || '').trim().replace(/\/+$/, '');
+    if (!trimmed) throw new Error('请先填写外部轻量大模型 API 地址');
+    trimmed = trimmed.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '');
+    return trimmed;
+  }
+
   function normalizeOpenAiEndpoint(rawBaseUrl) {
     const trimmed = String(rawBaseUrl || '').trim().replace(/\/+$/, '');
     if (!trimmed) throw new Error('请先填写外部轻量大模型 API 地址');
     if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
     if (/\/v1$/i.test(trimmed)) return `${trimmed}/chat/completions`;
     return `${trimmed}/v1/chat/completions`;
+  }
+
+  function normalizeModelsEndpoint(rawBaseUrl) {
+    const trimmed = normalizeProxyBaseUrl(rawBaseUrl);
+    if (/\/v1$/i.test(trimmed)) return `${trimmed}/models`;
+    return `${trimmed}/v1/models`;
+  }
+
+  function buildProxyIncludeHeaders(apiKey) {
+    const clean = typeof apiKey === 'string' ? apiKey.trim() : String(apiKey || '').trim();
+    if (!clean) return '';
+    return `Authorization: "Bearer ${clean.replace(/"/g, '\\"')}"`;
   }
 
   if (typeof globalThis !== 'undefined') {
@@ -314,9 +384,13 @@
       isLikelyRuleEntry,
       sanitizeComfyPrompt,
       parseLlmJson,
+      normalizeExtractedCharacters,
       selectRelevantProfiles,
       injectWorkflowPlaceholders,
+      normalizeProxyBaseUrl,
       normalizeOpenAiEndpoint,
+      normalizeModelsEndpoint,
+      buildProxyIncludeHeaders,
     };
   }
 
@@ -365,10 +439,23 @@
       ctx.extensionSettings[MODULE_NAME] = structuredClone(DEFAULT_SETTINGS);
     }
     const target = ctx.extensionSettings[MODULE_NAME];
+    const prevVer = Number(target.settingsVersion || 1);
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
       if (!Object.hasOwn(target, key)) {
         target[key] = structuredClone(DEFAULT_SETTINGS[key]);
       }
+    }
+    if (prevVer < 2) {
+      target.autoAnalyzeOnReply = false;
+      target.showBottomAnalyzeBtn = true;
+      target.llmTransport = target.llmTransport || 'st_proxy';
+      target.settingsVersion = 2;
+      try {
+        ctx.saveSettingsDebounced?.();
+      } catch (_err) {}
+    }
+    if (!Array.isArray(target.cachedModels)) {
+      target.cachedModels = [];
     }
     if (!target.characterProfiles || typeof target.characterProfiles !== 'object') {
       target.characterProfiles = {};
@@ -509,38 +596,69 @@
   }
 
   // =========================================================================
-  // 外部轻量 LLM 调用
+  // 外部轻量 LLM 调用与模型列表拉取（默认走酒馆后端代理绕过手机跨域）
   // =========================================================================
+
+  function extractLlmErrorText(status, rawBody) {
+    try {
+      const obj = JSON.parse(rawBody);
+      const msg = obj?.error?.message || obj?.message || obj?.detail || obj?.msg;
+      if (msg) return `${status}: ${String(msg).slice(0, 220)}`;
+    } catch (_err) {}
+    return `${status}: ${String(rawBody || '').slice(0, 220)}`;
+  }
 
   async function callLightweightLlm(systemPrompt, userPrompt, signal) {
     const settings = getSettings();
-    const endpoint = normalizeOpenAiEndpoint(settings.llmBaseUrl);
+    const ctx = getCtx();
     if (!settings.llmModel || !settings.llmModel.trim()) {
-      throw new Error('请先填写外部轻量大模型名称');
-    }
-    const headers = { 'Content-Type': 'application/json' };
-    if (settings.llmApiKey && settings.llmApiKey.trim()) {
-      headers.Authorization = `Bearer ${settings.llmApiKey.trim()}`;
+      throw new Error('请先填写或拉取选择外部轻量大模型名称');
     }
     const tempNum = Number(settings.llmTemperature);
-    const body = {
+    const payloadCore = {
       model: settings.llmModel.trim(),
       temperature: Number.isFinite(tempNum) ? Math.max(0, Math.min(1.5, tempNum)) : 0.5,
+      stream: false,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
     };
 
-    const res = await fetch(endpoint, {
+    const useProxy = (settings.llmTransport || 'st_proxy') !== 'direct';
+    let url;
+    let headers;
+    let reqBody;
+
+    if (useProxy) {
+      url = '/api/backends/chat-completions/generate';
+      headers = typeof ctx.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+      reqBody = {
+        chat_completion_source: 'custom',
+        custom_url: normalizeProxyBaseUrl(settings.llmBaseUrl),
+        custom_include_headers: buildProxyIncludeHeaders(settings.llmApiKey),
+        ...payloadCore,
+      };
+    } else {
+      url = normalizeOpenAiEndpoint(settings.llmBaseUrl);
+      headers = { 'Content-Type': 'application/json' };
+      if (settings.llmApiKey && settings.llmApiKey.trim()) {
+        headers.Authorization = `Bearer ${settings.llmApiKey.trim()}`;
+      }
+      reqBody = payloadCore;
+    }
+
+    const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(body),
+      body: JSON.stringify(reqBody),
       signal,
     });
     const text = await res.text();
     if (!res.ok) {
-      throw new Error(`轻量模型接口返回 ${res.status}: ${text.slice(0, 220)}`);
+      throw new Error(`轻量模型接口返回错误 ${extractLlmErrorText(res.status, text)}`);
     }
     let data;
     try {
@@ -548,11 +666,136 @@
     } catch (_err) {
       throw new Error(`轻量模型返回了非 JSON 响应: ${text.slice(0, 160)}`);
     }
-    const content = data?.choices?.[0]?.message?.content;
+    if (data?.error) {
+      const errMsg = data.error?.message || JSON.stringify(data.error);
+      throw new Error(`轻量模型报错: ${String(errMsg).slice(0, 220)}`);
+    }
+    const content = data?.choices?.[0]?.message?.content ?? data?.content?.[0]?.text ?? '';
     if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('轻量模型未返回有效文本内容（可能触发接口拦截）');
+      const finishReason = data?.choices?.[0]?.finish_reason || '';
+      throw new Error(`轻量模型未返回有效文本内容${finishReason ? `（finish_reason=${finishReason}）` : ''}，可能触发接口拦截`);
     }
     return content.trim();
+  }
+
+  async function fetchLlmModels() {
+    const settings = getSettings();
+    const ctx = getCtx();
+    const useProxy = (settings.llmTransport || 'st_proxy') !== 'direct';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      let res;
+      if (useProxy) {
+        const headers = typeof ctx.getRequestHeaders === 'function'
+          ? ctx.getRequestHeaders()
+          : { 'Content-Type': 'application/json' };
+        res = await fetch('/api/backends/chat-completions/status', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            chat_completion_source: 'custom',
+            custom_url: normalizeProxyBaseUrl(settings.llmBaseUrl),
+            custom_include_headers: buildProxyIncludeHeaders(settings.llmApiKey),
+          }),
+          signal: controller.signal,
+        });
+      } else {
+        const headers = { 'Content-Type': 'application/json' };
+        if (settings.llmApiKey && settings.llmApiKey.trim()) {
+          headers.Authorization = `Bearer ${settings.llmApiKey.trim()}`;
+        }
+        res = await fetch(normalizeModelsEndpoint(settings.llmBaseUrl), {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        });
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(extractLlmErrorText(res.status, text));
+      }
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (_err) {
+        throw new Error(`返回非 JSON 数据: ${text.slice(0, 140)}`);
+      }
+      if (data?.error) {
+        throw new Error(String(data.error?.message || JSON.stringify(data.error)).slice(0, 200));
+      }
+      const rawList = Array.isArray(data)
+        ? data
+        : (Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []));
+      const ids = Array.from(new Set(
+        rawList
+          .map((item) => (typeof item === 'string' ? item : (item?.id || item?.name || '')))
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+      )).sort((a, b) => a.localeCompare(b));
+      if (ids.length === 0) {
+        throw new Error('接口连接成功，但未返回任何可用模型');
+      }
+      settings.cachedModels = ids;
+      if (!settings.llmModel || !settings.llmModel.trim()) {
+        settings.llmModel = ids[0];
+      }
+      saveSettings();
+      return ids;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function testComfyConnection() {
+    const settings = getSettings();
+    const ctx = getCtx();
+    const baseUrl = String(settings.comfyUrl || '').trim().replace(/\/+$/, '');
+    if (!baseUrl) {
+      throw new Error('请先填写电脑 ComfyUI 局域网地址');
+    }
+    const useProxy = (settings.comfyTransport || 'st_proxy') !== 'direct';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      if (useProxy) {
+        const headers = typeof ctx.getRequestHeaders === 'function'
+          ? ctx.getRequestHeaders()
+          : { 'Content-Type': 'application/json' };
+        const res = await fetch('/api/sd/comfy/ping', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ url: baseUrl }),
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          throw new Error(`后端转发检测失败 (${res.status}): ${text.slice(0, 160)}`);
+        }
+        return '酒馆后端转发成功连上电脑 ComfyUI';
+      } else {
+        const res = await fetch(`${baseUrl}/system_stats`, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          throw new Error(`浏览器直连返回 ${res.status}: ${text.slice(0, 160)}`);
+        }
+        try {
+          const stats = JSON.parse(text);
+          const gpu = stats?.devices?.[0]?.name;
+          const ver = stats?.system?.comfyui_version;
+          const info = [ver ? `ComfyUI ${ver}` : '', gpu || ''].filter(Boolean).join(' · ');
+          return info ? `浏览器直连成功（${info}）` : '浏览器直连成功连上电脑 ComfyUI';
+        } catch (_e) {
+          return '浏览器直连成功连上电脑 ComfyUI';
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // =========================================================================
@@ -1161,12 +1404,31 @@
     const mesText = mesEl.querySelector('.mes_text');
     if (!mesText) return;
 
-    // 先清理旧插槽再按段落顺序锚定插入
-    mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice').forEach((n) => n.remove());
+    // 先清理旧插槽、触发条再按段落顺序锚定插入
+    mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar').forEach((n) => n.remove());
     if (!settings.enabled) return;
 
     const record = getFloorRecord(mesId);
-    if (!record) return;
+    if (!record) {
+      if (settings.showBottomAnalyzeBtn) {
+        const rawMes = getCtx().chat?.[mesId]?.mes || mesText.textContent || '';
+        const cleaned = cleanNarrativeText(rawMes, settings.customStripPatterns);
+        if (cleaned.cleanText.length >= 40) {
+          const triggerBar = el('div', 'stcl-trigger-bar');
+          const triggerBtn = el('button', 'stcl-trigger-btn', '✨ 分析本楼，生成 2~3 个插图按钮');
+          triggerBtn.type = 'button';
+          triggerBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
+          triggerBar.appendChild(triggerBtn);
+          const hudNode = mesText.querySelector('[data-qfp-hud], .qfp-hud-root');
+          if (hudNode && hudNode.parentElement === mesText) {
+            hudNode.insertAdjacentElement('beforebegin', triggerBar);
+          } else {
+            mesText.appendChild(triggerBar);
+          }
+        }
+      }
+      return;
+    }
 
     if (record.status === 'analyzing') {
       const notice = el('div', 'stcl-slot stcl-floor-notice', '⏳ 正在分析本楼剧情，准备插图按钮...');
@@ -1425,7 +1687,14 @@
       })
     );
     secGeneral.appendChild(
-      mkCheck('AI 回复完自动调用轻量模型分析插图位', settings.autoAnalyzeOnReply, (v) => {
+      mkCheck('在未分析的消息底部显示“✨ 分析本楼”触发按钮（推荐）', settings.showBottomAnalyzeBtn, (v) => {
+        settings.showBottomAnalyzeBtn = v;
+        saveSettings();
+        renderAllDisplayedMessages();
+      })
+    );
+    secGeneral.appendChild(
+      mkCheck('AI 回复完自动调用轻量模型分析（默认关闭，仅手动点击）', settings.autoAnalyzeOnReply, (v) => {
         settings.autoAnalyzeOnReply = v;
         saveSettings();
       })
@@ -1453,24 +1722,159 @@
       return { wrap, inp };
     };
 
+    const mkStatusBox = (initialText = '') => {
+      const box = el('div', 'stcl-inline-status');
+      box.hidden = !initialText;
+      box.textContent = initialText;
+      const set = (msg, kind = '') => {
+        box.className = `stcl-inline-status${kind ? ` ${kind}` : ''}`;
+        box.textContent = msg;
+        box.hidden = !msg;
+      };
+      return { box, set };
+    };
+
+    const llmTransWrap = el('div', 'stcl-field');
+    llmTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
+    const llmTransSelect = el('select', 'stcl-select');
+    [
+      ['st_proxy', '酒馆后端转发 (/api/backends/chat-completions/*) — 手机端推荐，防跨域'],
+      ['direct', '浏览器直连 (OpenAI /v1/models & /chat/completions)'],
+    ].forEach(([val, lbl]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      llmTransSelect.appendChild(opt);
+    });
+    llmTransSelect.value = settings.llmTransport || 'st_proxy';
+    llmTransSelect.addEventListener('change', () => {
+      settings.llmTransport = llmTransSelect.value;
+      saveSettings();
+    });
+    llmTransWrap.appendChild(llmTransSelect);
+    secLlm.appendChild(llmTransWrap);
+
+    const llmStatus = mkStatusBox('');
+    const modelSelectWrap = el('div', 'stcl-field');
+    modelSelectWrap.appendChild(el('label', 'stcl-label', '已拉取模型下拉选择'));
+    const modelSelect = el('select', 'stcl-select');
+    modelSelectWrap.appendChild(modelSelect);
+
+    const modelInputField = mkInputField(
+      '当前使用模型名（可从上方拉取选择，也可直接手填）',
+      'text',
+      '例如: gemini-2.5-flash-lite / gpt-4o-mini',
+      settings.llmModel,
+      (v) => {
+        settings.llmModel = v.trim();
+        if (Array.from(modelSelect.options).some((o) => o.value === settings.llmModel)) {
+          modelSelect.value = settings.llmModel;
+        }
+        saveSettings();
+      }
+    );
+
+    const populateModelSelect = (models) => {
+      modelSelect.replaceChildren();
+      if (!Array.isArray(models) || models.length === 0) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '（点击下方“拉取模型列表”获取可用模型）';
+        modelSelect.appendChild(emptyOpt);
+        return;
+      }
+      models.forEach((m) => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        modelSelect.appendChild(opt);
+      });
+      if (settings.llmModel && models.includes(settings.llmModel)) {
+        modelSelect.value = settings.llmModel;
+      } else if (models.length > 0) {
+        modelSelect.value = models[0];
+        if (!settings.llmModel) {
+          settings.llmModel = models[0];
+          modelInputField.inp.value = models[0];
+          saveSettings();
+        }
+      }
+    };
+    populateModelSelect(settings.cachedModels);
+
+    modelSelect.addEventListener('change', () => {
+      if (!modelSelect.value) return;
+      settings.llmModel = modelSelect.value;
+      modelInputField.inp.value = modelSelect.value;
+      saveSettings();
+    });
+
+    const runFetchModels = async (silentOnMissing = false) => {
+      if (!settings.llmBaseUrl || (!settings.llmApiKey && silentOnMissing)) return;
+      fetchModelsBtn.disabled = true;
+      fetchModelsBtn.textContent = '拉取中...';
+      llmStatus.set('正在连接接口拉取模型列表...');
+      try {
+        const list = await fetchLlmModels();
+        populateModelSelect(list);
+        if (settings.llmModel) modelInputField.inp.value = settings.llmModel;
+        llmStatus.set(`✅ 成功拉取 ${list.length} 个模型，当前使用：${settings.llmModel || list[0]}`, 'ok');
+        window.toastr?.success?.(`成功拉取 ${list.length} 个模型`);
+      } catch (err) {
+        llmStatus.set(`❌ 拉取模型失败：${err.message || err}`, 'err');
+        if (!silentOnMissing) window.toastr?.error?.(`拉取模型失败: ${err.message || err}`);
+      } finally {
+        fetchModelsBtn.disabled = false;
+        fetchModelsBtn.textContent = '拉取模型列表';
+      }
+    };
+
+    const maybeAutoFetchModels = () => {
+      if (settings.llmBaseUrl && settings.llmApiKey && (!settings.cachedModels || settings.cachedModels.length === 0)) {
+        runFetchModels(true);
+      }
+    };
+
     secLlm.appendChild(
       mkInputField('API Base URL（OpenAI 兼容地址）', 'text', 'https://api.example.com/v1', settings.llmBaseUrl, (v) => {
         settings.llmBaseUrl = v.trim();
         saveSettings();
+        maybeAutoFetchModels();
       }).wrap
     );
     secLlm.appendChild(
       mkInputField('API Key（仅存本机浏览器，不上传仓库）', 'password', 'sk-...', settings.llmApiKey, (v) => {
         settings.llmApiKey = v.trim();
         saveSettings();
+        maybeAutoFetchModels();
       }).wrap
     );
-    secLlm.appendChild(
-      mkInputField('模型名（Model）', 'text', 'deepseek-chat / gemini-flash-lite / gpt-4o-mini 等', settings.llmModel, (v) => {
-        settings.llmModel = v.trim();
-        saveSettings();
-      }).wrap
-    );
+
+    const llmBtnRow = el('div', 'stcl-btn-row');
+    llmBtnRow.style.marginBottom = '8px';
+    const fetchModelsBtn = el('button', 'menu_button', '拉取模型列表');
+    fetchModelsBtn.type = 'button';
+    fetchModelsBtn.addEventListener('click', () => runFetchModels(false));
+
+    const testLlmBtn = el('button', 'menu_button', '测试 LLM 连接');
+    testLlmBtn.type = 'button';
+    testLlmBtn.addEventListener('click', async () => {
+      testLlmBtn.disabled = true;
+      testLlmBtn.textContent = '测试中...';
+      llmStatus.set('正在发送极简连通测试...');
+      try {
+        const reply = await callLightweightLlm('只回复 OK 两个字母。', 'ping');
+        llmStatus.set(`✅ 外部模型连接正常（返回：${reply.slice(0, 40)}）`, 'ok');
+      } catch (err) {
+        llmStatus.set(`❌ 外部模型测试失败：${err.message || err}`, 'err');
+      } finally {
+        testLlmBtn.disabled = false;
+        testLlmBtn.textContent = '测试 LLM 连接';
+      }
+    });
+    llmBtnRow.append(fetchModelsBtn, testLlmBtn);
+
+    secLlm.append(llmBtnRow, modelSelectWrap, modelInputField.wrap, llmStatus.box);
     secLlm.appendChild(
       mkInputField('生成插图按钮提示词的系统指令（针对 Z-Image / 自然语言已预设）', 'textarea', '', settings.slotPlanSystemPrompt, (v) => {
         settings.slotPlanSystemPrompt = v;
@@ -1562,23 +1966,30 @@
     extractBtn.type = 'button';
     const addCharBtn = el('button', 'menu_button', '手动新增角色');
     addCharBtn.type = 'button';
+    const charStatus = mkStatusBox('');
 
     extractBtn.addEventListener('click', async () => {
       const src = wbCacheSources[Number(wbSelect.value)];
       if (!src || !Array.isArray(src.entries)) {
-        window.toastr?.warning?.('请先读取并选中一份世界书');
+        const msg = '请先点“读取当前角色世界书”并选中一份世界书';
+        charStatus.set(`❌ ${msg}`, 'err');
+        window.toastr?.warning?.(msg);
         return;
       }
       const checkedIndices = Array.from(wbEntriesBox.querySelectorAll('input[type="checkbox"]:checked'))
         .map((c) => Number(c.dataset.wbEntryIdx));
       if (checkedIndices.length === 0) {
-        window.toastr?.warning?.('请至少勾选 1 条角色设定条目');
+        const msg = '请至少勾选 1 条角色设定条目';
+        charStatus.set(`❌ ${msg}`, 'err');
+        window.toastr?.warning?.(msg);
         return;
       }
+      const entryTitles = [];
       const combinedEntries = checkedIndices
         .map((i) => {
           const entry = src.entries[i];
           const title = entry.comment || entry.name || `条目${i + 1}`;
+          entryTitles.push(title);
           const cleaned = cleanWorldbookEntryText(entry.content || '');
           return `=== ${title} ===\n${cleaned.slice(0, 4500)}`;
         })
@@ -1586,29 +1997,48 @@
 
       extractBtn.disabled = true;
       extractBtn.textContent = '提炼中...';
+      charStatus.set(`正在把选中的 ${checkedIndices.length} 条设定发给轻量模型提取角色形象...`);
+      recordDiag({
+        stage: `提炼角色形象（选中 ${checkedIndices.length} 条）`,
+        cleanedPreview: `勾选条目：${entryTitles.join('、')}\n总字数：${combinedEntries.length}\n\n${combinedEntries.slice(0, 500)}`,
+        llmRaw: '',
+        status: '请求轻量模型中...',
+      });
+
       try {
         const raw = await callLightweightLlm(
           settings.charExtractSystemPrompt || DEFAULT_CHAR_EXTRACT_PROMPT,
           combinedEntries
         );
+        recordDiag({ llmRaw: raw.slice(0, 900) });
+
         const parsed = parseLlmJson(raw);
-        const list = Array.isArray(parsed?.characters) ? parsed.characters : [];
-        if (list.length === 0) throw new Error('未能从结果解析出 characters 列表');
+        const list = normalizeExtractedCharacters(parsed);
+        if (list.length === 0) {
+          throw new Error(`模型返回中未找到有效角色外貌字段（原文前 120 字：${raw.slice(0, 120)}）`);
+        }
 
         const cur = getActiveProfiles();
         const byName = new Map(cur.map((c) => [c.name, c]));
         for (const item of list) {
-          const name = String(item.name || '').trim();
-          const appearance = sanitizeComfyPrompt(String(item.appearance || ''));
-          if (!name || !appearance) continue;
-          const aliases = Array.isArray(item.aliases) ? item.aliases.map((a) => String(a).trim()).filter(Boolean) : [];
-          byName.set(name, { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name, aliases, appearance });
+          byName.set(item.name, {
+            id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: item.name,
+            aliases: item.aliases,
+            appearance: item.appearance,
+          });
         }
         setActiveProfiles(Array.from(byName.values()));
         renderCharProfilesUi(charListBox);
+        const okMsg = `✅ 提取成功：本次提取 ${list.length} 位，当前角色卡共保存 ${byName.size} 位角色形象`;
+        charStatus.set(okMsg, 'ok');
+        recordDiag({ status: okMsg });
         window.toastr?.success?.(`已保存 ${byName.size} 位角色视觉形象`);
       } catch (err) {
-        window.toastr?.error?.(`提炼失败: ${err.message || err}`);
+        const errMsg = `❌ 提取失败：${err.message || err}`;
+        charStatus.set(`${errMsg}\n（如使用手机浏览器直连失败，请确认第 2 节连接方式为“酒馆后端转发”并先点“测试 LLM 连接”）`, 'err');
+        recordDiag({ status: errMsg });
+        window.toastr?.error?.(errMsg);
       } finally {
         extractBtn.disabled = false;
         extractBtn.textContent = '一键提取所选角色形象';
@@ -1623,7 +2053,7 @@
     });
 
     wbControlRow.append(loadWbBtn, extractBtn, addCharBtn);
-    secChar.append(wbControlRow, wbSelect, wbEntriesBox, charListBox);
+    secChar.append(wbControlRow, wbSelect, wbEntriesBox, charStatus.box, charListBox);
 
     // --- 4. 电脑 ComfyUI 对接（只注入提示词与种子） ---
     const secComfy = el('div', 'stcl-section');
@@ -1655,6 +2085,31 @@
     });
     transWrap.appendChild(transSelect);
     secComfy.appendChild(transWrap);
+
+    const comfyStatus = mkStatusBox('');
+    const comfyPingRow = el('div', 'stcl-btn-row');
+    comfyPingRow.style.marginBottom = '8px';
+    const testComfyBtn = el('button', 'menu_button', '测试电脑 ComfyUI 连接');
+    testComfyBtn.type = 'button';
+    testComfyBtn.addEventListener('click', async () => {
+      testComfyBtn.disabled = true;
+      testComfyBtn.textContent = '检测中...';
+      comfyStatus.set('正在检测电脑 ComfyUI 连通性...');
+      try {
+        const msg = await testComfyConnection();
+        comfyStatus.set(`✅ ${msg}`, 'ok');
+        window.toastr?.success?.(msg);
+      } catch (err) {
+        const errMsg = `❌ 连接失败：${err.message || err}\n请确认：1) 电脑 ComfyUI 已启动且启动参数带 --listen；2) 电脑与手机在同一局域网且防火墙放行 8188 端口；3) 地址未漏掉端口号。`;
+        comfyStatus.set(errMsg, 'err');
+        window.toastr?.error?.(`ComfyUI 连接失败: ${err.message || err}`);
+      } finally {
+        testComfyBtn.disabled = false;
+        testComfyBtn.textContent = '测试电脑 ComfyUI 连接';
+      }
+    });
+    comfyPingRow.appendChild(testComfyBtn);
+    secComfy.append(comfyPingRow, comfyStatus.box);
 
     const wfField = mkInputField(
       'ComfyUI API 工作流 JSON（只替换 "%prompt%" 和 "%seed%"）',
@@ -1789,7 +2244,7 @@
     if (chatEl && typeof MutationObserver !== 'undefined') {
       const observer = new MutationObserver((mutations) => {
         const touchedOwn = mutations.every((m) =>
-          m.target instanceof Element && Boolean(m.target.closest('.stcl-slot'))
+          m.target instanceof Element && Boolean(m.target.closest('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice'))
         );
         if (!touchedOwn) scheduleRenderAll();
       });

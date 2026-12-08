@@ -290,3 +290,53 @@
   max-height: 220px;
   overflow-y: auto;
 }
+
+/* 设置面板内联状态提示条（常驻可见，不自动消失） */
+.stcl-inline-status {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+  background: rgba(0, 0, 0, 0.18);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.stcl-inline-status.ok {
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(22, 101, 52, 0.25);
+  color: #bbf7d0;
+}
+
+.stcl-inline-status.err {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fecaca;
+}
+
+/* 未分析楼层底部的一键触发条 */
+.stcl-trigger-bar {
+  margin: 10px 0 6px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.stcl-trigger-btn {
+  width: 100%;
+  padding: 8px 12px;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px dashed var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.28));
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.88em;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.stcl-trigger-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}

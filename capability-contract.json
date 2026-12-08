@@ -13,6 +13,27 @@
       "fallback": null
     },
     {
+      "id": "st-llm-proxy-generate",
+      "owner": "sillytavern",
+      "symbol": "/api/backends/chat-completions/generate",
+      "required": false,
+      "fallback": "Switch LLM transport mode to direct browser POST /chat/completions when the provider enables CORS."
+    },
+    {
+      "id": "st-llm-proxy-status",
+      "owner": "sillytavern",
+      "symbol": "/api/backends/chat-completions/status",
+      "required": false,
+      "fallback": "Switch LLM transport mode to direct browser GET /models when the provider enables CORS."
+    },
+    {
+      "id": "st-comfy-ping",
+      "owner": "sillytavern",
+      "symbol": "/api/sd/comfy/ping",
+      "required": false,
+      "fallback": "Switch ComfyUI transport mode to direct browser GET /system_stats to test connectivity."
+    },
+    {
       "id": "st-comfy-proxy",
       "owner": "sillytavern",
       "symbol": "/api/sd/comfy/generate",
