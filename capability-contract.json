@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "minimum": {
+    "sillytavern": "1.14.0",
+    "tavernHelper": null
+  },
+  "requirements": [
+    {
+      "id": "host-context",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext",
+      "required": true,
+      "fallback": null
+    },
+    {
+      "id": "st-comfy-proxy",
+      "owner": "sillytavern",
+      "symbol": "/api/sd/comfy/generate",
+      "required": false,
+      "fallback": "Switch transport mode to direct browser fetch (/prompt, /history, /view) when LAN CORS is allowed."
+    },
+    {
+      "id": "st-image-upload",
+      "owner": "sillytavern",
+      "symbol": "/api/images/upload",
+      "required": false,
+      "fallback": "Persist compressed WebP/JPEG data URLs locally in browser IndexedDB (via localforage or native IDB) so chat logs stay slim."
+    },
+    {
+      "id": "worldbook-loader",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().loadWorldInfo",
+      "required": false,
+      "fallback": "Fall back to POST /api/worldinfo/get or embedded character_book.entries on the active character."
+    },
+    {
+      "id": "localforage-cache",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.libs.localforage",
+      "required": false,
+      "fallback": "Fall back to built-in native IndexedDB wrapper when SillyTavern.libs.localforage is unavailable."
+    }
+  ]
+}

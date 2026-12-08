@@ -1,0 +1,9 @@
+{
+  "display_name": "ComfyUI 极简段落插图 (st-comfy-lite)",
+  "loading_order": 100,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "st-comfy-lite",
+  "version": "1.0.0",
+  "auto_update": true
+}
