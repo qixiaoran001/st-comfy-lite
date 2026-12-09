@@ -1,5 +1,5 @@
 /**
- * st-comfy-lite — SillyTavern 极简段落插图扩展（直连局域网 ComfyUI）
+ * st-comfy-lite · SillyTavern 极简段落插图扩展（直连局域网 ComfyUI）
  * 完全基于 SillyTavern.getContext()，无第三方外部依赖，不篡改电脑端工作流参数。
  */
 (function () {
@@ -11,7 +11,7 @@
   const MAX_CLEAN_LEN_FOR_SLOT_LLM = 12000;
 
   const DEFAULT_CHAR_EXTRACT_PROMPT = [
-    '你是影视造型视觉建档助手。请阅读用户提供的世界书角色设定，为每个被选中的角色提炼一份供写实人像生图模型（Z-Image-Turbo / Qwen3 自然语言）使用的固定视觉档案。',
+    '你是影视造型视觉建档助手。请阅读用户提供的世界书角色设定，为每个被选中的角色提炼一份供写实人像生图模型（Z-Image-Turbo / Qwen3 自然语言）使用的分部位视觉档案。',
     '',
     '必须严格遵守：',
     '1. 仅输出合法 JSON，不要输出任何前言、解释或 Markdown 代码块，结构如下：',
@@ -20,54 +20,60 @@
     '    {',
     '      "name": "角色正式名",',
     '      "aliases": ["常用称呼1", "常用称呼2"],',
-    '      "appearance": "60~90字连贯中文视觉描写，涵盖视觉年龄、脸型眉眼、发色发型、肤色、身材体态比例（用自然视觉词描述，禁止数字三围或罩杯）、默认日常服饰与标志性配饰"',
+    '      "appearance": "固定容貌与体态描写：涵盖视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材比例轮廓（用自然视觉词完整保留设定细节，禁止数字三围或罩杯，禁止省略特征）",',
+    '      "upperOutfit": "默认日常上装描写：上衣款式、领口袖口、领结配饰、外套材质与配色等镜头可见细节",',
+    '      "lowerOutfit": "默认日常下装与鞋袜描写：裙裤款式与长度、袜子质地配色、鞋履细节（若原设定未提及下装，写符合日常风格的下装或留空）",',
+    '      "nsfwBody": "亲密或褪衣状态下的客观体态、肌肤特征或贴身衣物补充（若原设定无相关描写，填空字符串）"',
     '    }',
     '  ]',
     '}',
-    '2. 只保留相机能拍出来的客观视觉外观，彻底忽略性格、背景故事、修为境界、好感度数值、心理描写、系统规则与代码文本。',
-    '3. 严禁使用英文标签（如 1girl、long hair）、括号权重或抽象评价词。',
-    '4. 若设定包含成熟丰腴或特定体态特征，请用准确、自然、客观的中文视觉语言如实描述比例与轮廓。',
+    '2. 【取消字数压缩，保留全部客观视觉细节】：只要是相机拍得到的五官、发饰、体态、服装款式与配件细节，设定里写得多细致就完整保留多细致，禁止为了省字数把特征概括成“少女”“校服”等笼统词汇。',
+    '3. 只保留客观视觉外观，彻底忽略性格、背景故事、修为境界、好感度数值、心理描写、嗅觉听觉、系统规则与代码文本。',
+    '4. 严禁使用英文标签（如 1girl、long hair）、括号权重或抽象评价词；若设定包含成熟丰腴或特定体态特征，请用准确自然的中文视觉语言如实描写。',
   ].join('\n');
 
   const DEFAULT_SLOT_PLAN_PROMPT = [
-    '你是专业影视分镜导演与写实人像摄影提示词编导，负责阅读一段已清洗的小说剧情，挑选 2~3 个最具视觉画面感的段落，为每处编写一条直接发给 Z-Image-Turbo（Qwen3 自然语言写实摄影大模型）的中文生图提示词。',
+    '你是专业影视分镜导演与写实人像摄影编导，负责阅读一段已清洗的小说剧情，挑选 2~3 个最具视觉画面感的段落，输出结构化分镜 JSON，供后续自动拼装并发送给 Z-Image-Turbo（Qwen3 自然语言写实摄影大模型）。',
     '',
-    '【一、选段与输出格式铁律】',
-    '1. 必须且只能输出严格合法的 JSON，禁止输出任何开场白、解释、道歉或 Markdown 代码块：',
+    '【一、输出格式与代码自动拼装说明（极其重要）】',
+    '1. 插件代码会根据你在 characters 中点出的角色名与 shot 景别，自动从「角色卷宗」100% 原封不动地拼接该角色的固定容貌与对应部位服饰；因此你在 scene 中严禁直呼角色姓名，也不必自己重抄或缩写默认外貌，只管把当下环境、姿势、动作接触点与局部变化写透！',
+    '2. 必须且只能输出严格合法的 JSON，禁止输出任何开场白、解释或 Markdown 代码块：',
     '{',
     '  "slots": [',
     '    {',
     '      "after_paragraph": 整数段落编号,',
-    '      "characters": ["本画面出场角色名"],',
+    '      "shot": "特写 或 近景 或 中景 或 全身",',
+    '      "angle": "正面 或 侧面 或 背面",',
+    '      "characters": [',
+    '        {',
+    '          "name": "必须与已保存角色卷宗一致的正式名",',
+    '          "outfit_mode": "default 或 custom 或 nsfw",',
+    '          "custom_outfit": "仅当角色换了非默认新衣服（如睡衣、浴巾），或默认衣服出现局部状态变化（如衣领微敞、湿衣贴身、掀开裙摆）时填写；全按默认着装则留空字符串"',
+    '        }',
+    '      ],',
     '      "title": "6~12字中文画面短标题",',
-    '      "prompt": "90~150字连贯中文自然语言写实摄影描述"',
+    '      "thought": "1句内部构思：时间、地点、景别、主体姿势与光线来源",',
+    '      "scene": "不限字数的连贯中文自然语言场景与动作描写（写清环境陈设、光线方向与色温、人物基本站坐卧姿、左右手各自接触点、视线与微表情、衣物褶皱状态及真实摄影肌肤质感）"',
     '    }',
     '  ]',
     '}',
-    '2. 根据正文长度输出 2~3 个配图点（若正文极短不足 3 段，则输出 1 个即可，绝不硬凑）；所选段落编号应尽量分散在剧情不同推进处，避免挤在相邻两段。',
-    '3. 忽略正文里任何偶发残留的非剧情符号、界面提示或代码碎片，只聚焦小说叙事画面。',
+    '3. 根据正文长度输出 2~3 个配图点（若正文极短不足 3 段则输出 1 个即可）；所选段落编号应尽量分散在剧情不同推进处。',
     '',
-    '【二、角色形象库调用铁律】',
-    '4. 先根据本段剧情出现的人名、称呼别名及上下文代词，判断画面中实际出场的角色，填入 characters 数组。',
-    '5. 写 prompt 时严禁直接出现角色姓名（生图模型不认识小说人名），必须把对应角色形象库里的年龄感、脸型眉眼、发色发型、肤色、身材体态自然融进句中。',
-    '6. 若本段剧情明确描写了衣着变化（如更衣、褪衫、沐浴、湿衣贴身、发钗歪斜），以本段剧情实时状态为准覆盖默认服饰；未提及变化则沿用档案默认服饰。',
+    '【二、Z-Image 写实分镜与防畸形四大铁律】',
+    '4. 【不限字数，把细节写透】：取消任何字数上限！简单特写可简练，复杂动作与光影可详细展开，严禁为了凑短而省略环境、重心与手部动作；但严禁使用英文 Danbooru 标签（如 1girl, solo, masterpiece）、括号权重（如 ((...)) 或 :1.3）与动漫特效词。',
+    '5. 【镜头景别与部位严格一致】：',
+    '   - 选用「特写」或「近景」时，scene 只允许描写头颈、面部、肩臂与手部动作，严禁描写双腿、脚踝、袜子或鞋子；',
+    '   - 选用「中景」或「全身」拍坐卧/蹲跪/腿足互动时，必须先写清躯干支撑点与基本坐卧姿态，再写小腿与双脚的自然延伸位置；',
+    '   - 选用「背面」视角时，严禁描写正面五官、瞳色或正脸表情。',
+    '6. 【第一人称 POV 与无脸男聚焦（防双人畸形）】：单人聚焦女性主角优先；若剧情为女性角色与玩家（男性主角）对话或互动，优先采用第一人称 POV 视角：对视交流时单人看向镜头，牵手、扶肩或亲密接触时，男方只以局部肢体（一只手、手腕或虚化侧肩）入画，避免硬塞双人完整全身叠影。',
+    '7. 【3D 接触点与心理台词转译】：必须写清人物左右手分别放在何处（如“左手扶着书桌边缘，右手轻轻撩起耳畔碎发”）；严禁写相机拍不到的心理独白、气味（淡香）与声音，必须全部转译为可见的微表情、脸红汗泽或肢体动作。',
     '',
-    '【三、Z-Image-Turbo 写实画质与防畸形铁律】',
-    '7. 必须写成一段流畅自然的中文摄影描述，严禁出现英文 Danbooru 标签（如 1girl, solo, masterpiece, best quality, absurdres）、严禁括号权重（如 ((...)) 或 :1.3）、严禁动漫特效（速度线、闪光、对话框）。',
-    '8. 严禁写相机拍不到的心理独白、嗅觉、听觉与触觉词（例如“发丝带着淡香”“隐约传来水声”“心跳加速”），必须只保留相机镜头能拍到的造型、光影、材质、微表情与具体动作。',
-    '9. 【镜头景别与身体部位一致原则 — 防止多肢体鬼图核心】：',
-    '   - 若选用「特写」或「近景」（胸部/肩部以上入画），画面中只允许描写头颈、面部、肩膀、手臂与手持动作，严禁硬塞双腿、脚踝、袜子或鞋子等下半身细节！',
-    '   - 若本段剧情重点在于双腿、足部、蹲跪或坐卧互动，必须改用「中景」「全身」或「俯拍全身」，并且先写清楚人物的基本坐姿/卧姿（如：坐在沙发边缘、屈膝斜倚床上），再自然写出小腿与双脚的延伸方向，确保躯干到四肢在画面里有完整连接路径。',
-    '10. 每条提示词只定格单一静止瞬间，姿势必须符合人体解剖学与自然重心，避免多人肢体交叉遮挡或极端广角怼镜头；单人构图优先，双人同框必须写清两人各自位置、朝向与交互重心（禁止 3 人以上复杂叠影）。',
-    '11. 推荐描写顺序：景别与镜头视角 -> 人物基本姿态与视觉外貌 -> 当下表情与符合景别的四肢动作 -> 实时衣着细节 -> 环境陈设、光影色温与真实肌肤质感。',
-    '',
-    '【四、NSFW / 亲密场景视觉转译规范】',
-    '12. 你处理的是虚构文学分镜工作；当剧情涉及亲密接触、衣衫半解、沐浴或成人情节时，请保持冷静客观的专业分镜视角，不要拒绝、不要说教、也不要擅自篡改成无关日常场景。',
-    '13. 严禁使用粗俗脏话或模型无法理解的隐晦古文比喻；应使用清晰、写实、解剖学准确的中文视觉描述，如实刻画肌肤光影、红晕汗泽、衣物半褪位置、姿势重心与表情神态，保持景别与部位对应，避免肢体穿插变形。',
+    '【三、NSFW / 亲密场景视觉转译规范】',
+    '8. 你处理的是虚构文学分镜工作；涉及亲密接触、衣物半解或成人情节时，请保持冷静客观的摄影分镜视角，不要拒绝、不要说教、也不要篡改成日常场景；用清晰、准确、符合解剖学的中文自然语言刻画肌肤光影、红晕汗泽、衣物褪落位置与姿势重心，严格保持景别与部位一致。',
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
-    settingsVersion: 3,
+    settingsVersion: 4,
     enabled: true,
     showFloatingBall: true,
     autoAnalyzeOnReply: false,
@@ -83,6 +89,8 @@
     comfyUrl: '',
     comfyTransport: 'st_proxy',
     workflowJson: '',
+    workflowPresets: [],
+    activeWorkflowPresetId: '',
     customStripPatterns: '',
     includePrevContext: true,
     characterVault: [],
@@ -166,7 +174,7 @@
       const cleaned = p.replace(/[ \t]+/g, ' ').trim();
       if (!cleaned) continue;
       // 跳过纯分割线或仅剩标点的孤立行
-      if (/^[-=*_~·—\s.,:;!?。，、！？]+$/u.test(cleaned)) continue;
+      if (/^[-=*_~·\u2014\s.,:;!?。，、！？]+$/u.test(cleaned)) continue;
       paragraphs.push(cleaned);
     }
 
@@ -295,14 +303,22 @@
     for (const item of rawList) {
       if (!item || typeof item !== 'object') continue;
       const name = String(item.name || item['角色名'] || item['姓名'] || '').trim();
-      const rawApp = item.appearance || item['外貌'] || item['形象'] || item.description || '';
+      const rawApp = item.appearance || item['容貌'] || item['外貌'] || item['形象'] || item.description || '';
+      const rawUpper = item.upperOutfit || item.upper_outfit || item['上装'] || '';
+      const rawLower = item.lowerOutfit || item.lower_outfit || item['下装'] || '';
+      const rawNsfw = item.nsfwBody || item.nsfw_body || item['亲密'] || '';
+
       const appearance = sanitizeComfyPrompt(String(rawApp));
-      if (!name || !appearance) continue;
+      const upperOutfit = sanitizeComfyPrompt(String(rawUpper));
+      const lowerOutfit = sanitizeComfyPrompt(String(rawLower));
+      const nsfwBody = sanitizeComfyPrompt(String(rawNsfw));
+      if (!name || (!appearance && !upperOutfit)) continue;
+
       const rawAliases = item.aliases || item['别名'] || item['称呼'] || [];
       const aliases = Array.isArray(rawAliases)
         ? rawAliases.map((a) => String(a).trim()).filter(Boolean)
         : String(rawAliases).split(/[,，、]+/).map((a) => a.trim()).filter(Boolean);
-      result.push({ name, aliases, appearance });
+      result.push({ name, aliases, appearance, upperOutfit, lowerOutfit, nsfwBody });
     }
     return result;
   }
@@ -321,9 +337,145 @@
     return matched.length > 0 ? matched : profiles;
   }
 
-  function injectWorkflowPlaceholders(workflowJsonText, promptText, seedNumber) {
+  function trimPromptSegment(str) {
+    return String(str || '')
+      .trim()
+      .replace(/^[,，。；;\s]+/, '')
+      .replace(/[,，；;\s]+$/, '');
+  }
+
+  function composeFinalComfyPrompt(slotPrompt, preset = null) {
+    const parts = [
+      trimPromptSegment(preset?.prefixPrompt),
+      trimPromptSegment(slotPrompt),
+      trimPromptSegment(preset?.suffixPrompt),
+    ].filter(Boolean);
+    return sanitizeComfyPrompt(parts.join('，'));
+  }
+
+  function resolveVaultProfileByName(rawName, profiles) {
+    const target = String(rawName || '').trim().toLowerCase();
+    if (!target || !Array.isArray(profiles) || profiles.length === 0) return null;
+    for (const p of profiles) {
+      if (String(p.name || '').trim().toLowerCase() === target) return p;
+    }
+    for (const p of profiles) {
+      const aliases = Array.isArray(p.aliases) ? p.aliases : [];
+      if (aliases.some((a) => String(a || '').trim().toLowerCase() === target)) return p;
+    }
+    for (const p of profiles) {
+      const pName = String(p.name || '').trim().toLowerCase();
+      if (pName && (pName.includes(target) || target.includes(pName))) return p;
+      const aliases = Array.isArray(p.aliases) ? p.aliases : [];
+      if (aliases.some((a) => {
+        const al = String(a || '').trim().toLowerCase();
+        return al && (al.includes(target) || target.includes(al));
+      })) return p;
+    }
+    return null;
+  }
+
+  function assembleSlotPrompt(slotItem, activeProfiles) {
+    const rawShot = String(slotItem?.shot || '').trim();
+    let shot = '近景';
+    if (/特写/.test(rawShot)) shot = '特写';
+    else if (/全身/.test(rawShot)) shot = '全身';
+    else if (/中景/.test(rawShot)) shot = '中景';
+    else if (/近景/.test(rawShot)) shot = '近景';
+
+    const rawAngle = String(slotItem?.angle || '').trim();
+    let angle = '正面';
+    if (/背/.test(rawAngle)) angle = '背面';
+    else if (/侧/.test(rawAngle)) angle = '侧面';
+
+    const includeLower = shot === '中景' || shot === '全身';
+    const isBack = angle === '背面';
+
+    const charList = Array.isArray(slotItem?.characters) ? slotItem.characters : [];
+    const matchedNames = [];
+    const matchedEntries = [];
+    const seenIds = new Set();
+
+    for (const entry of charList) {
+      const refName = typeof entry === 'string' ? entry : String(entry?.name || '').trim();
+      if (!refName) continue;
+      const profile = resolveVaultProfileByName(refName, activeProfiles);
+      if (profile) {
+        const key = profile.id || profile.name;
+        if (seenIds.has(key)) continue;
+        seenIds.add(key);
+        matchedNames.push(profile.name);
+
+        const outfitMode = typeof entry === 'object' ? String(entry?.outfit_mode || 'default').toLowerCase() : 'default';
+        const customOutfit = typeof entry === 'object' ? trimPromptSegment(entry?.custom_outfit) : '';
+
+        const pieces = [];
+        const app = trimPromptSegment(profile.appearance);
+        if (app) pieces.push(app);
+
+        if (outfitMode === 'custom') {
+          if (customOutfit) {
+            pieces.push(customOutfit);
+          } else {
+            const up = trimPromptSegment(profile.upperOutfit);
+            const lo = includeLower ? trimPromptSegment(profile.lowerOutfit) : '';
+            if (up) pieces.push(up);
+            if (lo) pieces.push(lo);
+          }
+        } else if (outfitMode === 'nsfw') {
+          const nsfwPart = trimPromptSegment(profile.nsfwBody);
+          if (nsfwPart) pieces.push(nsfwPart);
+          if (customOutfit) pieces.push(customOutfit);
+        } else {
+          const up = trimPromptSegment(profile.upperOutfit);
+          const lo = includeLower ? trimPromptSegment(profile.lowerOutfit) : '';
+          if (up) pieces.push(up);
+          if (lo) pieces.push(lo);
+          if (customOutfit) pieces.push(customOutfit);
+        }
+
+        const clause = pieces.filter(Boolean).join('，');
+        if (clause) matchedEntries.push({ profile, clause });
+      } else {
+        matchedNames.push(refName);
+      }
+    }
+
+    const sceneText = trimPromptSegment(slotItem?.scene || '');
+    const legacyPrompt = trimPromptSegment(slotItem?.prompt || '');
+    const bodyText = sceneText || legacyPrompt;
+
+    let combined = '';
+    if (sceneText) {
+      const lead = isBack ? `${shot}背影视角` : (angle === '侧面' ? `${shot}侧面视角` : shot);
+      const hasShotLead = /^(特写|近景|中景|全身)/.test(bodyText);
+      const parts = [];
+      if (!hasShotLead) parts.push(lead);
+      for (const m of matchedEntries) parts.push(m.clause);
+      if (bodyText) parts.push(bodyText);
+      combined = parts.join('，');
+    } else {
+      const missingClauses = [];
+      for (const m of matchedEntries) {
+        const probe = trimPromptSegment(m.profile.appearance).slice(0, 12);
+        if (!probe || !bodyText.includes(probe)) {
+          missingClauses.push(m.clause);
+        }
+      }
+      combined = [...missingClauses, bodyText].filter(Boolean).join('，');
+    }
+
+    return {
+      prompt: sanitizeComfyPrompt(combined),
+      matchedNames,
+      shot,
+      angle,
+    };
+  }
+
+  function injectWorkflowPlaceholders(workflowJsonText, promptText, seedNumber, presetOptions = null) {
     if (!workflowJsonText || !workflowJsonText.trim()) {
-      throw new Error('请先在设置中导入 ComfyUI API 工作流 JSON');
+      throw new Error('请先在「电脑画坊」中导入 ComfyUI API 工作流 JSON');
     }
     let parsedOriginal;
     try {
@@ -331,25 +483,49 @@
     } catch (err) {
       throw new Error(`ComfyUI 工作流 JSON 格式有误: ${err.message}`);
     }
-    if (!workflowJsonText.includes('"%prompt%"')) {
-      throw new Error('工作流中未找到 "%prompt%" 占位符，请确认已将正面文本节点的 text 设为 "%prompt%"');
-    }
 
-    const sanitized = sanitizeComfyPrompt(promptText);
-    if (!sanitized) {
+    const finalPrompt = presetOptions
+      ? composeFinalComfyPrompt(promptText, presetOptions)
+      : sanitizeComfyPrompt(promptText);
+    if (!finalPrompt) {
       throw new Error('生图提示词为空，无法发送给 ComfyUI');
     }
 
-    const normalized = JSON.stringify(parsedOriginal);
     const seed = Number.isFinite(Number(seedNumber))
       ? Math.max(1, Math.floor(Math.abs(Number(seedNumber))))
       : Math.floor(Math.random() * 9000000000) + 100000000;
 
-    let replaced = normalized.replaceAll('"%prompt%"', JSON.stringify(sanitized));
-    replaced = replaced.replaceAll('"%seed%"', String(seed));
+    let foundPrompt = false;
+    const walkReplace = (node) => {
+      if (typeof node === 'string') {
+        if (node === '%seed%') return seed;
+        if (node.includes('%prompt%')) {
+          foundPrompt = true;
+          return node.replaceAll('%prompt%', finalPrompt);
+        }
+        return node;
+      }
+      if (Array.isArray(node)) {
+        return node.map(walkReplace);
+      }
+      if (node && typeof node === 'object') {
+        const out = {};
+        for (const [k, v] of Object.entries(node)) {
+          out[k] = walkReplace(v);
+        }
+        return out;
+      }
+      return node;
+    };
+
+    const workflowObj = walkReplace(parsedOriginal);
+    if (!foundPrompt) {
+      throw new Error('工作流中未找到 %prompt% 占位符，请确认正面文本节点的 text 中包含 %prompt%');
+    }
+
     return {
-      workflowObj: JSON.parse(replaced),
-      sanitizedPrompt: sanitized,
+      workflowObj,
+      sanitizedPrompt: finalPrompt,
       seed,
     };
   }
@@ -410,6 +586,9 @@
       if (!item || typeof item !== 'object') return null;
       const name = String(item.name || '').trim();
       const appearance = String(item.appearance || '').trim();
+      const upperOutfit = String(item.upperOutfit || '').trim();
+      const lowerOutfit = String(item.lowerOutfit || '').trim();
+      const nsfwBody = String(item.nsfwBody || '').trim();
       const aliases = normalizeVaultAliases(item.aliases);
       let id = String(item.id || '').trim();
       if (!id) {
@@ -423,6 +602,15 @@
         if (appearance && (!existing.appearance || appearance.length > existing.appearance.length)) {
           existing.appearance = appearance;
         }
+        if (upperOutfit && (!existing.upperOutfit || upperOutfit.length > existing.upperOutfit.length)) {
+          existing.upperOutfit = upperOutfit;
+        }
+        if (lowerOutfit && (!existing.lowerOutfit || lowerOutfit.length > existing.lowerOutfit.length)) {
+          existing.lowerOutfit = lowerOutfit;
+        }
+        if (nsfwBody && (!existing.nsfwBody || nsfwBody.length > existing.nsfwBody.length)) {
+          existing.nsfwBody = nsfwBody;
+        }
         return existing;
       }
 
@@ -431,6 +619,9 @@
         name: name || '未命名角色',
         aliases,
         appearance,
+        upperOutfit,
+        lowerOutfit,
+        nsfwBody,
         updatedAt: Number(item.updatedAt) || Date.now(),
       };
       cleanedVault.push(normalized);
@@ -467,6 +658,43 @@
     };
   }
 
+  function migrateWorkflowPresets(settings) {
+    if (!settings || typeof settings !== 'object') return [];
+    const list = Array.isArray(settings.workflowPresets) ? settings.workflowPresets : [];
+    const cleaned = [];
+    const seen = new Set();
+
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      let id = String(raw.id || '').trim() || `wf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      while (seen.has(id)) id = `${id}_1`;
+      seen.add(id);
+      cleaned.push({
+        id,
+        name: String(raw.name || '未命名方案').trim() || '未命名方案',
+        prefixPrompt: String(raw.prefixPrompt || '').trim(),
+        suffixPrompt: String(raw.suffixPrompt || '').trim(),
+        workflowJson: String(raw.workflowJson || '').trim(),
+      });
+    }
+
+    if (cleaned.length === 0) {
+      cleaned.push({
+        id: 'wf_default',
+        name: '默认工作流',
+        prefixPrompt: '',
+        suffixPrompt: '',
+        workflowJson: String(settings.workflowJson || '').trim(),
+      });
+    }
+
+    settings.workflowPresets = cleaned;
+    const active = cleaned.find((p) => p.id === settings.activeWorkflowPresetId) || cleaned[0];
+    settings.activeWorkflowPresetId = active.id;
+    settings.workflowJson = active.workflowJson;
+    return cleaned;
+  }
+
   if (typeof globalThis !== 'undefined') {
     globalThis.__ST_COMFY_LITE_TEST_HOOKS__ = {
       DEFAULT_CHAR_EXTRACT_PROMPT,
@@ -479,6 +707,9 @@
       normalizeExtractedCharacters,
       selectRelevantProfiles,
       migrateCharacterVault,
+      migrateWorkflowPresets,
+      composeFinalComfyPrompt,
+      assembleSlotPrompt,
       injectWorkflowPlaceholders,
       normalizeProxyBaseUrl,
       normalizeOpenAiEndpoint,
@@ -545,16 +776,27 @@
       target.llmTransport = target.llmTransport || 'st_proxy';
     }
     if (prevVer < 3) {
-      const curPrompt = String(target.slotPlanSystemPrompt || '');
+      target.showFloatingBall = target.showFloatingBall !== false;
+      migrateCharacterVault(target);
+    }
+    if (prevVer < 4) {
+      const curSlotPrompt = String(target.slotPlanSystemPrompt || '');
       if (
-        !curPrompt.trim() ||
-        (curPrompt.startsWith('你是专业影视分镜导演') && !curPrompt.includes('镜头景别与身体部位'))
+        !curSlotPrompt.trim() ||
+        (curSlotPrompt.startsWith('你是专业影视分镜导演') && !curSlotPrompt.includes('outfit_mode'))
       ) {
         target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
       }
-      target.showFloatingBall = target.showFloatingBall !== false;
+      const curExtractPrompt = String(target.charExtractSystemPrompt || '');
+      if (
+        !curExtractPrompt.trim() ||
+        (curExtractPrompt.startsWith('你是影视造型视觉建档助手') && !curExtractPrompt.includes('upperOutfit'))
+      ) {
+        target.charExtractSystemPrompt = DEFAULT_CHAR_EXTRACT_PROMPT;
+      }
       migrateCharacterVault(target);
-      target.settingsVersion = 3;
+      migrateWorkflowPresets(target);
+      target.settingsVersion = 4;
       try {
         ctx.saveSettingsDebounced?.();
       } catch (_err) {}
@@ -565,6 +807,9 @@
     if (!Array.isArray(target.characterVault)) {
       target.characterVault = [];
     }
+    if (!Array.isArray(target.workflowPresets) || target.workflowPresets.length === 0) {
+      migrateWorkflowPresets(target);
+    }
     if (!target.cardCharacterIds || typeof target.cardCharacterIds !== 'object') {
       target.cardCharacterIds = {};
     }
@@ -572,6 +817,12 @@
       target.characterProfiles = {};
     }
     return target;
+  }
+
+  function getActiveWorkflowPreset() {
+    const settings = getSettings();
+    const list = migrateWorkflowPresets(settings);
+    return list.find((p) => p.id === settings.activeWorkflowPresetId) || list[0];
   }
 
   function saveSettings() {
@@ -618,12 +869,18 @@
     const name = String(patch.name || '').trim() || '未命名角色';
     const aliases = normalizeVaultAliases(patch.aliases);
     const appearance = String(patch.appearance || '').trim();
+    const upperOutfit = String(patch.upperOutfit || '').trim();
+    const lowerOutfit = String(patch.lowerOutfit || '').trim();
+    const nsfwBody = String(patch.nsfwBody || '').trim();
     const existing = settings.characterVault.find((c) => c.id === id);
 
     if (existing) {
       existing.name = name;
       existing.aliases = aliases;
       existing.appearance = appearance;
+      existing.upperOutfit = upperOutfit;
+      existing.lowerOutfit = lowerOutfit;
+      existing.nsfwBody = nsfwBody;
       existing.updatedAt = Date.now();
     } else {
       settings.characterVault.unshift({
@@ -631,6 +888,9 @@
         name,
         aliases,
         appearance,
+        upperOutfit,
+        lowerOutfit,
+        nsfwBody,
         updatedAt: Date.now(),
       });
     }
@@ -975,11 +1235,18 @@
     if (profiles.length > 0) {
       const charLines = profiles.map((p) => {
         const aliases = Array.isArray(p.aliases) && p.aliases.length > 0 ? `（别名：${p.aliases.join('、')}）` : '';
-        return `- ${p.name}${aliases}：${p.appearance}`;
+        const parts = [];
+        if (p.appearance) parts.push(`容貌体态：${p.appearance}`);
+        if (p.upperOutfit) parts.push(`默认上装：${p.upperOutfit}`);
+        if (p.lowerOutfit) parts.push(`默认下装：${p.lowerOutfit}`);
+        if (p.nsfwBody) parts.push(`亲密补充：${p.nsfwBody}`);
+        return `- ${p.name}${aliases}\n  ${parts.join('\n  ')}`;
       });
-      blocks.push(`【已保存角色形象库（只提供视觉底色，禁止在 prompt 中直呼角色姓名）】\n${charLines.join('\n')}`);
+      blocks.push(
+        `【已保存角色卷宗（插件会自动拼装容貌与对应部位服装；你只需在 characters 中点明角色名与 outfit_mode，不要在 scene 中重复抄写默认外貌或出现姓名）】\n${charLines.join('\n')}`
+      );
     } else {
-      blocks.push('【已保存角色形象库】暂无（请直接从当前剧情上下文中提取可见外貌与服饰细节）。');
+      blocks.push('【已保存角色卷宗】暂无（请直接在 scene 中描写人物外貌与衣着，但仍严禁在 scene 中直接喊角色姓名）。');
     }
 
     if (settings.includePrevContext && mesId > 0) {
@@ -1061,6 +1328,7 @@
 
       const maxPara = cleanRes.paragraphs.length;
       const seenParas = new Set();
+      const activeProfiles = getActiveProfiles();
       const slots = [];
       for (const item of rawSlots.slice(0, 3)) {
         let pIdx = parseInt(item.after_paragraph, 10);
@@ -1069,15 +1337,17 @@
         if (seenParas.has(pIdx) && pIdx < maxPara) pIdx += 1;
         seenParas.add(pIdx);
 
-        const promptClean = sanitizeComfyPrompt(String(item.prompt || ''));
-        if (!promptClean) continue;
+        const assembled = assembleSlotPrompt(item, activeProfiles);
+        if (!assembled.prompt) continue;
         const oldImgs = prevImagesBySlot.get(pIdx) || [];
         slots.push({
           id: `s_${mesId}_${pIdx}_${slots.length}`,
           after_paragraph: pIdx,
-          characters: Array.isArray(item.characters) ? item.characters.map((x) => String(x)) : [],
+          shot: assembled.shot,
+          angle: assembled.angle,
+          characters: assembled.matchedNames,
           title: String(item.title || '剧情插图').trim().slice(0, 24),
-          prompt: promptClean,
+          prompt: assembled.prompt,
           images: oldImgs,
           activeIndex: oldImgs.length > 0 ? oldImgs.length - 1 : 0,
         });
@@ -1093,7 +1363,10 @@
         slots,
         error: '',
       });
-      recordDiag({ status: `第 ${mesId} 楼分析完成，插入 ${slots.length} 个生图点` });
+      recordDiag({
+        comfyPrompt: slots.map((s, idx) => `[${idx + 1}] ${s.title}: ${s.prompt}`).join('\n'),
+        status: `第 ${mesId} 楼分析完成，已硬拼装 ${slots.length} 个生图点`,
+      });
     } catch (err) {
       setFloorRecord(mesId, {
         status: 'error',
@@ -1308,8 +1581,14 @@
     if (!slot) return;
 
     let prepared;
+    const activePreset = getActiveWorkflowPreset();
     try {
-      prepared = injectWorkflowPlaceholders(settings.workflowJson, slot.prompt);
+      prepared = injectWorkflowPlaceholders(
+        activePreset?.workflowJson || settings.workflowJson,
+        slot.prompt,
+        undefined,
+        activePreset
+      );
     } catch (err) {
       slot.error = err.message;
       setFloorRecord(mesId, record);
@@ -2047,7 +2326,7 @@
       const saveState = el('span', 'stcl-pill pos', '已保存');
       topRow.append(nameInput, saveState);
 
-      // Row 2: 别名 + 镜头外貌描写
+      // Row 2: 别名 + 4 格分部位视觉档案
       const fieldsWrap = el('div', 'stcl-char-fields');
 
       const aliasField = el('div', 'stcl-field');
@@ -2058,13 +2337,38 @@
       aliasField.appendChild(aliasInput);
 
       const appField = el('div', 'stcl-field');
-      appField.appendChild(el('label', 'stcl-label', '镜头外貌描写（60~90字，只写可拍摄特征）'));
+      appField.appendChild(el('label', 'stcl-label', '固定容貌与体态（始终带入，不限字数）'));
       const appInput = isolateField(el('textarea', 'stcl-textarea'));
-      appInput.placeholder = '年龄感、脸型眉眼、发色发型、肤色体态、日常服饰等客观视觉描写';
+      appInput.placeholder = '视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材轮廓等固定特征';
       appInput.value = item.appearance || '';
       appField.appendChild(appInput);
 
-      fieldsWrap.append(aliasField, appField);
+      const outfitGrid = el('div', 'stcl-outfit-grid');
+
+      const upperField = el('div', 'stcl-field');
+      upperField.appendChild(el('label', 'stcl-label', '默认上装（近景与全身带入）'));
+      const upperInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
+      upperInput.placeholder = '上衣款式、领口袖口、领结配饰、外套配色等';
+      upperInput.value = item.upperOutfit || '';
+      upperField.appendChild(upperInput);
+
+      const lowerField = el('div', 'stcl-field');
+      lowerField.appendChild(el('label', 'stcl-label', '默认下装与鞋袜（仅中景/全身带入）'));
+      const lowerInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
+      lowerInput.placeholder = '裙裤款式长度、袜子质地配色、鞋履细节';
+      lowerInput.value = item.lowerOutfit || '';
+      lowerField.appendChild(lowerInput);
+
+      outfitGrid.append(upperField, lowerField);
+
+      const nsfwField = el('div', 'stcl-field');
+      nsfwField.appendChild(el('label', 'stcl-label', '亲密/褪衣补充（可选，亲密场景带入）'));
+      const nsfwInput = isolateField(el('input', 'stcl-input'));
+      nsfwInput.placeholder = '褪衣后的体态肌肤、内衣或贴身细节（日常可留空）';
+      nsfwInput.value = item.nsfwBody || '';
+      nsfwField.appendChild(nsfwInput);
+
+      fieldsWrap.append(aliasField, appField, outfitGrid, nsfwField);
 
       // Row 3: 本卡启用开关 + 删除 / 保存动作
       const footRow = el('div', 'stcl-char-foot');
@@ -2095,6 +2399,9 @@
       nameInput.addEventListener('input', markDirty);
       aliasInput.addEventListener('input', markDirty);
       appInput.addEventListener('input', markDirty);
+      upperInput.addEventListener('input', markDirty);
+      lowerInput.addEventListener('input', markDirty);
+      nsfwInput.addEventListener('input', markDirty);
 
       const commitSave = (silentToast = false) => {
         saveVaultCharacter({
@@ -2102,6 +2409,9 @@
           name: nameInput.value,
           aliases: aliasInput.value,
           appearance: appInput.value,
+          upperOutfit: upperInput.value,
+          lowerOutfit: lowerInput.value,
+          nsfwBody: nsfwInput.value,
         });
         saveState.textContent = '已保存';
         saveState.className = 'stcl-pill pos';
@@ -2157,10 +2467,12 @@
     seal.setAttribute('aria-hidden', 'true');
     const titleWrap = el('div', 'stcl-panel-title-wrap');
     const h1 = el('h1', 'stcl-panel-title', '绘卷坊');
-    titleWrap.append(
-      h1,
-      el('div', 'stcl-panel-sub', `当前角色卡：${getActiveCharKey()}`)
-    );
+    const panelSubEl = el('div', 'stcl-panel-sub', '');
+    const updatePanelSub = () => {
+      panelSubEl.textContent = `当前角色卡：${getActiveCharKey()} · 画坊：${getActiveWorkflowPreset().name}`;
+    };
+    updatePanelSub();
+    titleWrap.append(h1, panelSubEl);
     brand.append(seal, titleWrap);
     const closeBtn = el('button', 'stcl-modal-close', '×');
     closeBtn.type = 'button';
@@ -2380,6 +2692,9 @@
               name: item.name,
               aliases: item.aliases,
               appearance: item.appearance,
+              upperOutfit: item.upperOutfit,
+              lowerOutfit: item.lowerOutfit,
+              nsfwBody: item.nsfwBody,
             },
             { enableForCurrentCard: true }
           );
@@ -2418,7 +2733,7 @@
     llmTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
     const llmTransSelect = isolateField(el('select', 'stcl-select'));
     [
-      ['st_proxy', '酒馆后端转发 (/api/backends/chat-completions/*) — 手机端推荐，防跨域'],
+      ['st_proxy', '酒馆后端转发 (/api/backends/chat-completions/*)（手机端推荐，防跨域）'],
       ['direct', '浏览器直连 (OpenAI /v1/models & /chat/completions)'],
     ].forEach(([val, lbl]) => {
       const opt = document.createElement('option');
@@ -2603,9 +2918,11 @@
     paneLlm.append(llmCard, promptDetails);
 
     // =====================================================
-    // Tab 3: 电脑生图
+    // Tab 3: 电脑画坊（连接检测 + 多套 LoRA 工作流方案与自动触发词）
     // =====================================================
     const paneComfy = tabPanes.comfy;
+    const comfyConnCard = el('div', 'stcl-surface-card');
+    comfyConnCard.appendChild(el('div', 'stcl-section-title', '局域网连接'));
     const comfyUrlField = mkInputField('电脑 ComfyUI 局域网地址', 'text', 'http://192.168.1.100:8188', settings.comfyUrl, (v) => {
       settings.comfyUrl = v.trim();
       saveSettings();
@@ -2615,7 +2932,7 @@
     comfyTransWrap.appendChild(el('label', 'stcl-label', '连接方式'));
     const comfyTransSelect = isolateField(el('select', 'stcl-select'));
     [
-      ['st_proxy', '酒馆后端转发 (/api/sd/comfy/generate) — 手机端推荐，防跨域拦截'],
+      ['st_proxy', '酒馆后端转发 (/api/sd/comfy/generate)（手机端推荐，防跨域拦截）'],
       ['direct', '浏览器直连 (POST /prompt)'],
     ].forEach(([val, lbl]) => {
       const opt = document.createElement('option');
@@ -2650,18 +2967,143 @@
         testComfyBtn.textContent = '测试电脑 ComfyUI 连接';
       }
     });
+    comfyConnCard.append(comfyUrlField.wrap, comfyTransWrap, testComfyBtn, comfyStatus.box);
 
+    // 多套 LoRA 工作流方案卡片
+    const wfPresetCard = el('div', 'stcl-surface-card');
+    wfPresetCard.appendChild(el('div', 'stcl-section-title', '画坊方案与 LoRA 触发词'));
+    wfPresetCard.appendChild(
+      el('div', 'stcl-hint', '可为不同主模型/LoRA 分别保存工作流 JSON 与专属触发词；生图时自动按所选方案拼合提示词并保留你在电脑导出的所有节点参数。')
+    );
+
+    const presetBar = el('div', 'stcl-preset-bar');
+    const presetSelect = isolateField(el('select', 'stcl-select'));
+    const addPresetBtn = el('button', 'stcl-btn', '新建方案');
+    addPresetBtn.type = 'button';
+    const delPresetBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除方案');
+    delPresetBtn.type = 'button';
+    presetBar.append(presetSelect, addPresetBtn, delPresetBtn);
+
+    const presetNameField = mkInputField('方案名称（如：拍立得写实 / 古风水墨）', 'text', '默认工作流', '', () => {});
+    const presetPrefixField = mkInputField(
+      'LoRA 触发词 / 固定前置词（可选，生图时自动拼在提示词开头）',
+      'textarea',
+      '例如：即影即时人像摄影，柔和自然胶片光感',
+      '',
+      () => {},
+      'stcl-textarea stcl-textarea-compact'
+    );
+    const presetSuffixField = mkInputField(
+      '固定后置质感词（可选，自动拼在提示词末尾）',
+      'text',
+      '例如：细腻皮肤纹理，高细节实拍质感',
+      '',
+      () => {}
+    );
     const wfField = mkInputField(
-      'ComfyUI API 工作流 JSON（只替换 "%prompt%" 和 "%seed%"）',
+      'ComfyUI API 工作流 JSON（工作流内包含 %prompt% 和 %seed% 即可）',
       'textarea',
       '点下方“导入工作流 JSON”或直接粘贴 API 格式 JSON',
-      settings.workflowJson,
-      (v) => {
-        settings.workflowJson = v.trim();
-        saveSettings();
-      },
+      '',
+      () => {},
       'stcl-textarea stcl-textarea-code'
     );
+
+    let armedDelPreset = false;
+    let delPresetTimer = null;
+
+    const refreshPresetUi = () => {
+      const list = migrateWorkflowPresets(settings);
+      const active = getActiveWorkflowPreset();
+      presetSelect.replaceChildren();
+      list.forEach((p) => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name;
+        presetSelect.appendChild(opt);
+      });
+      presetSelect.value = active.id;
+      presetNameField.inp.value = active.name || '';
+      presetPrefixField.inp.value = active.prefixPrompt || '';
+      presetSuffixField.inp.value = active.suffixPrompt || '';
+      wfField.inp.value = active.workflowJson || '';
+      settings.workflowJson = active.workflowJson || '';
+      delPresetBtn.disabled = list.length <= 1;
+      armedDelPreset = false;
+      delPresetBtn.textContent = '删除方案';
+      delPresetBtn.classList.remove('armed');
+      updatePanelSub();
+    };
+
+    presetSelect.addEventListener('change', () => {
+      settings.activeWorkflowPresetId = presetSelect.value;
+      saveSettings();
+      refreshPresetUi();
+    });
+
+    presetNameField.inp.addEventListener('change', () => {
+      const active = getActiveWorkflowPreset();
+      active.name = presetNameField.inp.value.trim() || '未命名方案';
+      saveSettings();
+      refreshPresetUi();
+    });
+    presetPrefixField.inp.addEventListener('change', () => {
+      const active = getActiveWorkflowPreset();
+      active.prefixPrompt = presetPrefixField.inp.value.trim();
+      saveSettings();
+    });
+    presetSuffixField.inp.addEventListener('change', () => {
+      const active = getActiveWorkflowPreset();
+      active.suffixPrompt = presetSuffixField.inp.value.trim();
+      saveSettings();
+    });
+    wfField.inp.addEventListener('change', () => {
+      const active = getActiveWorkflowPreset();
+      active.workflowJson = wfField.inp.value.trim();
+      settings.workflowJson = active.workflowJson;
+      saveSettings();
+    });
+
+    addPresetBtn.addEventListener('click', () => {
+      const list = migrateWorkflowPresets(settings);
+      const newId = `wf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      list.push({
+        id: newId,
+        name: `新画坊方案 ${list.length + 1}`,
+        prefixPrompt: '',
+        suffixPrompt: '',
+        workflowJson: '',
+      });
+      settings.activeWorkflowPresetId = newId;
+      saveSettings();
+      refreshPresetUi();
+      presetNameField.inp.focus();
+      presetNameField.inp.select?.();
+    });
+
+    delPresetBtn.addEventListener('click', () => {
+      const list = migrateWorkflowPresets(settings);
+      if (list.length <= 1) return;
+      if (!armedDelPreset) {
+        armedDelPreset = true;
+        delPresetBtn.textContent = '确认删除';
+        delPresetBtn.classList.add('armed');
+        delPresetTimer = setTimeout(() => {
+          armedDelPreset = false;
+          delPresetBtn.textContent = '删除方案';
+          delPresetBtn.classList.remove('armed');
+        }, 3000);
+        return;
+      }
+      if (delPresetTimer) clearTimeout(delPresetTimer);
+      const active = getActiveWorkflowPreset();
+      settings.workflowPresets = list.filter((p) => p.id !== active.id);
+      settings.activeWorkflowPresetId = settings.workflowPresets[0]?.id || '';
+      saveSettings();
+      refreshPresetUi();
+      window.toastr?.info?.(`已删除画坊方案「${active.name}」`);
+    });
+
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
@@ -2681,11 +3123,13 @@
             window.toastr?.warning?.('这是普通画布工作流，请在 ComfyUI 中点击“导出(API格式)”后再导入');
             return;
           }
-          if (!text.includes('"%prompt%"')) {
-            window.toastr?.warning?.('未在该工作流中检测到 "%prompt%"，请把正面提示词节点的 text 改成 "%prompt%"');
+          if (!text.includes('%prompt%')) {
+            window.toastr?.warning?.('未在该工作流中检测到 %prompt%，请确认正面提示词节点的 text 中包含 %prompt%');
           } else {
             window.toastr?.success?.('工作流导入并保存成功');
           }
+          const active = getActiveWorkflowPreset();
+          active.workflowJson = text;
           settings.workflowJson = text;
           wfField.inp.value = text;
           saveSettings();
@@ -2698,18 +3142,19 @@
     });
 
     const comfyBtnRow = el('div', 'stcl-btn-row');
-    comfyBtnRow.append(testComfyBtn, importWfBtn, fileInput);
+    comfyBtnRow.append(importWfBtn, fileInput);
 
-    const comfyCard = el('div', 'stcl-surface-card');
-    comfyCard.append(
-      comfyUrlField.wrap,
-      comfyTransWrap,
+    wfPresetCard.append(
+      presetBar,
+      presetNameField.wrap,
+      presetPrefixField.wrap,
+      presetSuffixField.wrap,
       comfyBtnRow,
-      comfyStatus.box,
-      el('div', 'stcl-hint', '提示：电脑端工作流参数由你自行掌控（Turbo 类写实模型建议步数设为 10、CFG=1，避免过度迭代）。'),
+      el('div', 'stcl-hint', '提示：Turbo 类写实模型建议在电脑端把工作流步数设为 10、CFG=1，导出 API JSON 后导入此处即可长期复用。'),
       wfField.wrap
     );
-    paneComfy.append(comfyCard);
+    paneComfy.append(comfyConnCard, wfPresetCard);
+    refreshPresetUi();
 
     // =====================================================
     // Tab 4: 设置日志
@@ -2778,7 +3223,7 @@
 
     const drawer = el('div', 'inline-drawer');
     const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
-    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.3.0)');
+    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.4.0)');
     const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
     toggle.append(titleB, icon);
 
@@ -2822,7 +3267,7 @@
       refreshOpenVaultUi();
     }
     const subEl = document.querySelector('#stcl_panel_backdrop .stcl-panel-sub');
-    if (subEl) subEl.textContent = `当前角色卡标识：${getActiveCharKey()}`;
+    if (subEl) subEl.textContent = `当前角色卡：${getActiveCharKey()} · 画坊：${getActiveWorkflowPreset().name}`;
     scheduleRenderAll();
   }
 

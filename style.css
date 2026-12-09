@@ -1,4 +1,4 @@
-/* st-comfy-lite v1.3.0 — 绘卷坊 · 水墨宣纸与朱砂印章工坊样式
+/* st-comfy-lite v1.4.0 · 绘卷坊 · 水墨宣纸与朱砂印章工坊样式
  * 基于 taste-skill (achromatic-ledger) 克制排版规范，彻底隔离 SillyTavern 全局样式冲突。
  */
 
@@ -589,6 +589,27 @@
   gap: 10px;
 }
 
+.stcl-outfit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stcl-textarea-compact {
+  min-height: 62px;
+}
+
+.stcl-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.stcl-preset-bar .stcl-select {
+  flex: 1 1 160px;
+}
+
 .stcl-char-foot {
   display: flex;
   align-items: center;
@@ -978,7 +999,15 @@
   }
 
   .stcl-panel .stcl-textarea {
-    min-height: 104px;
+    min-height: 92px;
+  }
+
+  .stcl-panel .stcl-textarea-compact {
+    min-height: 64px;
+  }
+
+  .stcl-outfit-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
