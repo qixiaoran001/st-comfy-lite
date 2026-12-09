@@ -695,6 +695,33 @@
     return cleaned;
   }
 
+  function formatElapsedSeconds(value, isSeconds = false) {
+    if (value === null || value === undefined || value === '') return '';
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) return '';
+    const sec = isSeconds ? num : (num / 1000);
+    return `${sec.toFixed(1)}s`;
+  }
+
+  function normalizeServerImagePath(ref) {
+    const raw = String(ref || '').trim().replace(/\\/g, '/');
+    if (!raw) return '';
+    if (/^(idb:|data:|https?:|blob:)/i.test(raw)) return '';
+    const cleaned = raw.replace(/^\/+/, '').replace(/^\.\//, '');
+    if (!cleaned.startsWith('user/images/')) return '';
+    if (cleaned.includes('..') || cleaned.includes('\0')) return '';
+    const rest = cleaned.slice('user/images/'.length).replace(/\/+$/, '');
+    if (!rest) return '';
+    return cleaned;
+  }
+
+  function isPluginGeneratedImageName(pathOrName) {
+    const raw = String(pathOrName || '').trim().replace(/\\/g, '/');
+    if (!raw) return false;
+    const base = raw.split('/').pop() || '';
+    return /^stcl_/i.test(base);
+  }
+
   if (typeof globalThis !== 'undefined') {
     globalThis.__ST_COMFY_LITE_TEST_HOOKS__ = {
       DEFAULT_CHAR_EXTRACT_PROMPT,
@@ -715,6 +742,9 @@
       normalizeOpenAiEndpoint,
       normalizeModelsEndpoint,
       buildProxyIncludeHeaders,
+      formatElapsedSeconds,
+      normalizeServerImagePath,
+      isPluginGeneratedImageName,
     };
   }
 
@@ -972,6 +1002,160 @@
         tx.onerror = () => reject(tx.error);
       });
     } catch (_err) {}
+  }
+
+  async function idbListImageKeys() {
+    try {
+      const libForage = SillyTavern.libs?.localforage;
+      if (libForage && typeof libForage.keys === 'function') {
+        const keys = await libForage.keys();
+        const prefix = `${MODULE_NAME}_`;
+        return (Array.isArray(keys) ? keys : [])
+          .filter((k) => typeof k === 'string' && k.startsWith(prefix))
+          .map((k) => k.slice(prefix.length));
+      }
+      const db = await openMediaDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).getAllKeys();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result.map(String) : []);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  async function deleteStoredImageRef(ref) {
+    if (!ref) return { ok: true, storage: 'none' };
+    if (String(ref).startsWith('idb://')) {
+      const key = String(ref).slice('idb://'.length);
+      if (objectUrlCache.has(key)) {
+        try {
+          URL.revokeObjectURL(objectUrlCache.get(key));
+        } catch (_err) {}
+        objectUrlCache.delete(key);
+      }
+      await idbDeleteImage(key);
+      return { ok: true, storage: 'idb' };
+    }
+    const serverPath = normalizeServerImagePath(ref);
+    if (!serverPath) return { ok: false, storage: 'unknown', error: '路径不受支持，未执行磁盘删除' };
+    try {
+      const ctx = getCtx();
+      const headers = typeof ctx.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+      const res = await fetch('/api/images/delete', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: serverPath }),
+      });
+      if (res.ok || res.status === 404) {
+        return { ok: true, storage: 'server', notFound: res.status === 404, path: serverPath };
+      }
+      const errText = await res.text().catch(() => '');
+      return { ok: false, storage: 'server', error: `删除失败 (${res.status}): ${errText.slice(0, 120)}` };
+    } catch (err) {
+      return { ok: false, storage: 'server', error: err.message || String(err) };
+    }
+  }
+
+  async function listServerImageFolders() {
+    const ctx = getCtx();
+    const headers = typeof ctx.getRequestHeaders === 'function'
+      ? ctx.getRequestHeaders()
+      : { 'Content-Type': 'application/json' };
+    const res = await fetch('/api/images/folders', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) {
+      throw new Error(`读取本地图片目录失败 (${res.status})`);
+    }
+    const data = await res.json();
+    return Array.isArray(data) ? data.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  }
+
+  async function listServerImagesInFolder(folder) {
+    const ctx = getCtx();
+    const headers = typeof ctx.getRequestHeaders === 'function'
+      ? ctx.getRequestHeaders()
+      : { 'Content-Type': 'application/json' };
+    const res = await fetch('/api/images/list', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        folder,
+        sortField: 'date',
+        sortOrder: 'desc',
+        type: 1,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`读取目录「${folder}」失败 (${res.status})`);
+    }
+    const files = await res.json();
+    if (!Array.isArray(files)) return [];
+    return files
+      .map((name) => String(name || '').trim())
+      .filter(Boolean)
+      .map((filename) => ({
+        folder,
+        filename,
+        ref: `user/images/${folder}/${filename}`,
+        storage: 'server',
+        isPlugin: isPluginGeneratedImageName(filename),
+      }));
+  }
+
+  function purgeDeletedRefsFromCurrentChat(deletedRefSet) {
+    if (!deletedRefSet || deletedRefSet.size === 0) return 0;
+    const ctx = getCtx();
+    const metaRoot = ctx.chatMetadata?.[MODULE_NAME];
+    if (!metaRoot || typeof metaRoot !== 'object') return 0;
+    const normSet = new Set();
+    for (const r of deletedRefSet) {
+      if (!r) continue;
+      normSet.add(String(r));
+      const np = normalizeServerImagePath(r);
+      if (np) {
+        normSet.add(np);
+        normSet.add(`/${np}`);
+      }
+    }
+    let removedCount = 0;
+    const touchedMesIds = new Set();
+    for (const [storeKey, rec] of Object.entries(metaRoot)) {
+      if (!rec || !Array.isArray(rec.slots)) continue;
+      let dirty = false;
+      for (const slot of rec.slots) {
+        if (!Array.isArray(slot.images) || slot.images.length === 0) continue;
+        const before = slot.images.length;
+        slot.images = slot.images.filter((img) => {
+          const ref = String(img?.ref || '');
+          const norm = normalizeServerImagePath(ref);
+          return !normSet.has(ref) && !(norm && normSet.has(norm));
+        });
+        if (slot.images.length !== before) {
+          removedCount += before - slot.images.length;
+          slot.activeIndex = Math.max(0, Math.min(slot.images.length - 1, Number(slot.activeIndex) || 0));
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        const mesId = Number(String(storeKey).split(':')[0]);
+        if (Number.isInteger(mesId) && mesId >= 0) touchedMesIds.add(mesId);
+      }
+    }
+    if (removedCount > 0) {
+      Promise.resolve(ctx.saveMetadata?.()).catch(() => {});
+      for (const mid of touchedMesIds) {
+        renderMessageSlots(mid, { forceDom: true });
+      }
+    }
+    return removedCount;
   }
 
   async function resolveStoredImageSrc(ref) {
@@ -1598,10 +1782,20 @@
     }
 
     const abortController = new AbortController();
-    activeGpuJob = { key: slot.id, abortController };
+    const startedAt = Date.now();
+    activeGpuJob = { key: slot.id, abortController, startedAt, elapsedTimer: null };
     slot.error = '';
     setFloorRecord(mesId, record);
     renderMessageSlots(mesId);
+
+    activeGpuJob.elapsedTimer = setInterval(() => {
+      if (!activeGpuJob || activeGpuJob.key !== slot.id) return;
+      const slotCard = document.querySelector(`.stcl-slot[data-stcl-slot="${slot.id}"]`);
+      const badge = slotCard?.querySelector('.stcl-slot-elapsed');
+      if (badge) {
+        badge.textContent = `已用 ${formatElapsedSeconds(Date.now() - startedAt)}`;
+      }
+    }, 200);
 
     recordDiag({
       stage: `向电脑 ComfyUI 发图（第 ${mesId} 楼）`,
@@ -1615,6 +1809,7 @@
         : await runComfyViaProxy(baseUrl, prepared.workflowObj, abortController.signal);
 
       const storedRef = await persistCompressedImage(mesId, slot.id, rawDataUrl);
+      const elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
       const latestRec = getFloorRecord(mesId) || record;
       const latestSlot = latestRec.slots?.[slotIndex];
       if (latestSlot) {
@@ -1624,12 +1819,14 @@
           seed: prepared.seed,
           prompt: prepared.sanitizedPrompt,
           createdAt: Date.now(),
+          elapsedSec,
         });
         latestSlot.activeIndex = latestSlot.images.length - 1;
+        latestSlot.collapsed = false;
         latestSlot.error = '';
         setFloorRecord(mesId, latestRec);
       }
-      recordDiag({ status: `生图成功（seed=${prepared.seed}）` });
+      recordDiag({ status: `生图成功（seed=${prepared.seed}，耗时 ${formatElapsedSeconds(elapsedSec, true)}）` });
     } catch (err) {
       const latestRec = getFloorRecord(mesId) || record;
       const latestSlot = latestRec.slots?.[slotIndex];
@@ -1639,6 +1836,9 @@
       }
       recordDiag({ status: `生图失败: ${err.message || err}` });
     } finally {
+      if (activeGpuJob?.elapsedTimer) {
+        clearInterval(activeGpuJob.elapsedTimer);
+      }
       activeGpuJob = null;
       renderMessageSlots(mesId);
     }
@@ -1768,6 +1968,12 @@
     card.dataset.stclSlot = slot.id;
 
     const isRunning = activeGpuJob && activeGpuJob.key === slot.id;
+    const hasImages = Array.isArray(slot.images) && slot.images.length > 0;
+    const idx = hasImages ? Math.max(0, Math.min(slot.images.length - 1, Number(slot.activeIndex) || 0)) : 0;
+    if (hasImages) slot.activeIndex = idx;
+    const curImg = hasImages ? slot.images[idx] : null;
+    const isCollapsed = Boolean(slot.collapsed);
+
     const bar = el('div', 'stcl-slot-bar');
 
     const mainBtn = el(
@@ -1781,10 +1987,30 @@
 
     const tools = el('div', 'stcl-slot-tools');
     if (isRunning) {
+      const liveElapsed = formatElapsedSeconds(Date.now() - (activeGpuJob.startedAt || Date.now())) || '0.0s';
+      tools.appendChild(el('span', 'stcl-slot-elapsed is-running', `已用 ${liveElapsed}`));
       const cancelBtn = el('button', 'stcl-btn stcl-btn-sm', '取消');
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => activeGpuJob?.abortController?.abort());
       tools.appendChild(cancelBtn);
+    } else if (curImg && typeof curImg.elapsedSec === 'number') {
+      tools.appendChild(el('span', 'stcl-slot-elapsed', `耗时 ${formatElapsedSeconds(curImg.elapsedSec, true)}`));
+    }
+
+    if (hasImages) {
+      const foldLabel = isCollapsed
+        ? (slot.images.length > 1 ? `展开(${slot.images.length})` : '展开')
+        : '收起';
+      const foldBtn = el('button', 'stcl-btn stcl-btn-sm', foldLabel);
+      foldBtn.type = 'button';
+      foldBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+      foldBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        slot.collapsed = !Boolean(slot.collapsed);
+        setFloorRecord(mesId, record);
+        renderMessageSlots(mesId);
+      });
+      tools.appendChild(foldBtn);
     }
 
     const editBtn = el('button', 'stcl-btn stcl-btn-sm', '改词');
@@ -1807,12 +2033,8 @@
       card.appendChild(el('div', 'stcl-slot-error', slot.error));
     }
 
-    // 已生成图片展示区（翻页查看，始终只占 1 张图高度）
-    if (Array.isArray(slot.images) && slot.images.length > 0) {
-      const idx = Math.max(0, Math.min(slot.images.length - 1, Number(slot.activeIndex) || 0));
-      slot.activeIndex = idx;
-      const curImg = slot.images[idx];
-
+    // 已生成图片展示区（支持折叠收起，翻页查看始终只占 1 张图高度）
+    if (hasImages && !isCollapsed && curImg) {
       const imgWrap = el('div', 'stcl-img-wrap');
       const imgEl = el('img', 'stcl-img');
       imgEl.alt = slot.title || '剧情插图';
@@ -1826,6 +2048,9 @@
 
       const pager = el('div', 'stcl-pager');
       const nav = el('div', 'stcl-pager-nav');
+      const elapsedText = typeof curImg.elapsedSec === 'number'
+        ? `耗时 ${formatElapsedSeconds(curImg.elapsedSec, true)}`
+        : '';
       if (slot.images.length > 1) {
         const prevBtn = el('button', 'stcl-btn stcl-btn-sm', '‹');
         prevBtn.type = 'button';
@@ -1843,8 +2068,11 @@
           renderMessageSlots(mesId);
         });
         nav.append(prevBtn, countSpan, nextBtn);
+        if (elapsedText) {
+          nav.append(el('span', 'stcl-pager-elapsed', elapsedText));
+        }
       } else {
-        nav.append(el('span', '', `seed: ${curImg.seed || '-'}`));
+        nav.append(el('span', '', elapsedText ? `seed: ${curImg.seed || '-'} · ${elapsedText}` : `seed: ${curImg.seed || '-'}`));
       }
 
       const actions = el('div', 'stcl-slot-tools');
@@ -1857,12 +2085,17 @@
       delBtn.type = 'button';
       delBtn.addEventListener('click', async () => {
         const removed = slot.images.splice(idx, 1)[0];
-        if (removed?.ref?.startsWith('idb://')) {
-          await idbDeleteImage(removed.ref.slice('idb://'.length));
-        }
         slot.activeIndex = Math.max(0, slot.images.length - 1);
         setFloorRecord(mesId, record);
         renderMessageSlots(mesId);
+        if (removed?.ref) {
+          const delRes = await deleteStoredImageRef(removed.ref);
+          if (delRes.ok) {
+            window.toastr?.info?.(delRes.storage === 'server' ? '已删除本地图片文件' : '已删除本地缓存图片');
+          } else {
+            window.toastr?.warning?.(`已从本楼移除图片，但本地文件未删除：${delRes.error || '未知原因'}`);
+          }
+        }
       });
 
       actions.append(redrawBtn, delBtn);
@@ -1895,15 +2128,22 @@
       status: record ? record.status : 'none',
       err: record ? (record.error || '') : '',
       gpuKey: activeGpuJob?.key || '',
-      slots: (record?.slots || []).map((s) => ({
-        id: s.id,
-        p: s.after_paragraph,
-        t: s.title,
-        pr: s.prompt,
-        er: s.error || '',
-        ai: s.activeIndex || 0,
-        ic: Array.isArray(s.images) ? s.images.length : 0,
-      })),
+      slots: (record?.slots || []).map((s) => {
+        const imgs = Array.isArray(s.images) ? s.images : [];
+        const ai = s.activeIndex || 0;
+        const activeImg = imgs[ai] || null;
+        return {
+          id: s.id,
+          p: s.after_paragraph,
+          t: s.title,
+          pr: s.prompt,
+          er: s.error || '',
+          ai,
+          ic: imgs.length,
+          col: Boolean(s.collapsed),
+          el: activeImg && typeof activeImg.elapsedSec === 'number' ? activeImg.elapsedSec : '',
+        };
+      }),
     });
   }
 
@@ -2488,7 +2728,7 @@
       if (e.target === backdrop) closeModal();
     });
 
-    // --- 4 标签页导航 ---
+    // --- 5 标签页导航 ---
     const tabsBar = el('div', 'stcl-tabs');
     tabsBar.setAttribute('role', 'tablist');
     const body = el('div', 'stcl-panel-body');
@@ -2497,10 +2737,12 @@
       { id: 'chars', label: '角色卷宗' },
       { id: 'llm', label: '轻量编导' },
       { id: 'comfy', label: '电脑画坊' },
+      { id: 'gallery', label: '本地图库' },
       { id: 'diag', label: '设置日志' },
     ];
     const tabBtns = {};
     const tabPanes = {};
+    let triggerGalleryLoad = null;
 
     const switchTab = (tabId) => {
       for (const def of tabDefs) {
@@ -2510,6 +2752,7 @@
         tabPanes[def.id].hidden = !active;
       }
       if (tabId === 'diag') refreshDiagView();
+      if (tabId === 'gallery') triggerGalleryLoad?.();
     };
 
     for (const def of tabDefs) {
@@ -3157,7 +3400,337 @@
     refreshPresetUi();
 
     // =====================================================
-    // Tab 4: 设置日志
+    // Tab 4: 本地图库（直接浏览并安全清理手机/酒馆本地生图文件）
+    // =====================================================
+    const paneGallery = tabPanes.gallery;
+    let galleryItems = [];
+    let galleryFolders = [];
+    let selectedFolder = '__all__';
+    let onlyPluginImages = true;
+    const selectedRefs = new Set();
+    let galleryLoaded = false;
+    let galleryLoading = false;
+    let armedBatchDel = false;
+    let batchDelTimer = null;
+
+    const galleryToolbar = el('div', 'stcl-toolbar');
+    const galleryBadge = el('div', 'stcl-badge', '等待扫描本地图片...');
+    const refreshGalleryBtn = el('button', 'stcl-btn stcl-btn-primary', '刷新图库');
+    refreshGalleryBtn.type = 'button';
+    galleryToolbar.append(galleryBadge, refreshGalleryBtn);
+
+    const galleryCtrlCard = el('div', 'stcl-card');
+    const galleryFilterRow = el('div', 'stcl-gallery-controls');
+    const folderLabelWrap = el('div', 'stcl-field');
+    folderLabelWrap.appendChild(el('span', 'stcl-label', '查看目录'));
+    const folderSelect = el('select', 'stcl-select');
+    folderLabelWrap.appendChild(folderSelect);
+
+    const pluginOnlyCheck = mkCheck('仅显示本插件生成图 (stcl_)', true, (checked) => {
+      onlyPluginImages = checked;
+      renderGalleryGrid();
+    });
+
+    const galleryBatchRow = el('div', 'stcl-btn-row');
+    const selectAllBtn = el('button', 'stcl-btn stcl-btn-sm', '全选当前');
+    selectAllBtn.type = 'button';
+    const clearSelBtn = el('button', 'stcl-btn stcl-btn-sm', '取消全选');
+    clearSelBtn.type = 'button';
+    const batchDelBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除选中');
+    batchDelBtn.type = 'button';
+    galleryBatchRow.append(selectAllBtn, clearSelBtn, batchDelBtn);
+
+    galleryFilterRow.append(folderLabelWrap, pluginOnlyCheck.row, galleryBatchRow);
+    const galleryStatusEl = el('div', 'stcl-hint', '删除会同步从硬盘移除图片文件（不再需要去 Termux 手动删图），并清理当前聊天的残余引用。');
+    galleryCtrlCard.append(galleryFilterRow, galleryStatusEl);
+
+    const galleryGridEl = el('div', 'stcl-gallery-grid');
+    paneGallery.append(galleryToolbar, galleryCtrlCard, galleryGridEl);
+
+    function resetBatchArm() {
+      armedBatchDel = false;
+      if (batchDelTimer) {
+        clearTimeout(batchDelTimer);
+        batchDelTimer = null;
+      }
+      batchDelBtn.classList.remove('armed');
+    }
+
+    function getFilteredGalleryItems() {
+      return galleryItems.filter((item) => {
+        if (onlyPluginImages && !item.isPlugin) return false;
+        if (selectedFolder !== '__all__' && item.folderKey !== selectedFolder) return false;
+        return true;
+      });
+    }
+
+    function syncFolderOptions() {
+      const prev = selectedFolder;
+      folderSelect.innerHTML = '';
+      const addOpt = (val, label) => {
+        const o = document.createElement('option');
+        o.value = val;
+        o.textContent = label;
+        folderSelect.appendChild(o);
+      };
+      addOpt('__all__', '全部图片目录');
+      for (const f of galleryFolders) {
+        addOpt(f, `user/images/${f}`);
+      }
+      if (galleryItems.some((it) => it.storage === 'idb')) {
+        addOpt('__idb__', '浏览器本地缓存 (IndexedDB)');
+      }
+      const validVals = Array.from(folderSelect.options).map((o) => o.value);
+      selectedFolder = validVals.includes(prev) ? prev : '__all__';
+      folderSelect.value = selectedFolder;
+    }
+
+    function updateGalleryMeta(filteredList) {
+      const visibleSelected = filteredList.filter((it) => selectedRefs.has(it.ref)).length;
+      galleryBadge.textContent = `当前 ${filteredList.length} 张 · 已选 ${selectedRefs.size} 张`;
+      batchDelBtn.disabled = selectedRefs.size === 0 || galleryLoading;
+      if (!armedBatchDel) {
+        batchDelBtn.textContent = selectedRefs.size > 0 ? `删除选中 (${selectedRefs.size})` : '删除选中';
+      } else {
+        batchDelBtn.textContent = `确认永久删 ${selectedRefs.size} 张？`;
+      }
+      selectAllBtn.disabled = filteredList.length === 0 || galleryLoading;
+      clearSelBtn.disabled = selectedRefs.size === 0 && visibleSelected === 0;
+    }
+
+    function renderGalleryGrid() {
+      galleryGridEl.innerHTML = '';
+      const filtered = getFilteredGalleryItems();
+      updateGalleryMeta(filtered);
+
+      if (galleryLoading) {
+        galleryGridEl.appendChild(el('div', 'stcl-gallery-empty', '正在读取本地图片目录...'));
+        return;
+      }
+      if (filtered.length === 0) {
+        galleryGridEl.appendChild(
+          el(
+            'div',
+            'stcl-gallery-empty',
+            onlyPluginImages
+              ? '当前条件下没有本插件生图。可取消勾选“仅显示本插件生成图”查看其他目录，或点“刷新图库”。'
+              : '该目录下暂无本地图片。'
+          )
+        );
+        return;
+      }
+
+      for (const item of filtered) {
+        const gCard = el('div', 'stcl-gallery-card');
+        if (selectedRefs.has(item.ref)) gCard.classList.add('is-selected');
+
+        const gHead = el('div', 'stcl-gallery-card-head');
+        const pickLabel = el('label', 'stcl-gallery-pick');
+        const pickCb = document.createElement('input');
+        pickCb.type = 'checkbox';
+        pickCb.className = 'stcl-gallery-check';
+        pickCb.checked = selectedRefs.has(item.ref);
+        pickCb.addEventListener('change', () => {
+          resetBatchArm();
+          if (pickCb.checked) {
+            selectedRefs.add(item.ref);
+          } else {
+            selectedRefs.delete(item.ref);
+          }
+          gCard.classList.toggle('is-selected', pickCb.checked);
+          updateGalleryMeta(getFilteredGalleryItems());
+        });
+        const folderTag = el('span', 'stcl-gallery-folder', item.folderLabel);
+        folderTag.title = item.ref;
+        pickLabel.append(pickCb, folderTag);
+
+        const singleDelBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除');
+        singleDelBtn.type = 'button';
+        let armedSingle = false;
+        let singleTimer = null;
+        singleDelBtn.addEventListener('click', async () => {
+          if (!armedSingle) {
+            armedSingle = true;
+            singleDelBtn.textContent = '确认删?';
+            singleDelBtn.classList.add('armed');
+            singleTimer = setTimeout(() => {
+              armedSingle = false;
+              singleDelBtn.textContent = '删除';
+              singleDelBtn.classList.remove('armed');
+            }, 3000);
+            return;
+          }
+          if (singleTimer) clearTimeout(singleTimer);
+          singleDelBtn.disabled = true;
+          singleDelBtn.textContent = '删除中...';
+          const res = await deleteStoredImageRef(item.ref);
+          if (res.ok) {
+            selectedRefs.delete(item.ref);
+            galleryItems = galleryItems.filter((x) => x.ref !== item.ref);
+            purgeDeletedRefsFromCurrentChat(new Set([item.ref]));
+            window.toastr?.success?.(`已删除 ${item.filename}`);
+            renderGalleryGrid();
+          } else {
+            armedSingle = false;
+            singleDelBtn.disabled = false;
+            singleDelBtn.textContent = '删除';
+            singleDelBtn.classList.remove('armed');
+            window.toastr?.error?.(res.error || '删除本地图片失败');
+          }
+        });
+        gHead.append(pickLabel, singleDelBtn);
+
+        const thumbBox = el('div', 'stcl-gallery-thumb-box');
+        const thumbImg = el('img', 'stcl-gallery-thumb');
+        thumbImg.alt = item.filename;
+        thumbImg.loading = 'lazy';
+        resolveStoredImageSrc(item.ref).then((resolved) => {
+          if (resolved) thumbImg.src = resolved;
+        });
+        thumbBox.addEventListener('click', () => {
+          if (thumbImg.src) openLightbox(thumbImg.src);
+        });
+        thumbBox.appendChild(thumbImg);
+
+        const gFoot = el('div', 'stcl-gallery-foot');
+        const nameEl = el('div', 'stcl-gallery-name', item.filename);
+        nameEl.title = item.ref;
+        gFoot.appendChild(nameEl);
+
+        gCard.append(gHead, thumbBox, gFoot);
+        galleryGridEl.appendChild(gCard);
+      }
+    }
+
+    async function refreshGalleryView() {
+      if (galleryLoading) return;
+      galleryLoading = true;
+      galleryLoaded = true;
+      resetBatchArm();
+      refreshGalleryBtn.disabled = true;
+      refreshGalleryBtn.textContent = '扫描中...';
+      renderGalleryGrid();
+
+      const nextItems = [];
+      let serverErr = '';
+      try {
+        galleryFolders = await listServerImageFolders();
+        const folderResults = await Promise.all(
+          galleryFolders.map(async (folder) => {
+            try {
+              return await listServerImagesInFolder(folder);
+            } catch (_err) {
+              return [];
+            }
+          })
+        );
+        for (const list of folderResults) {
+          for (const it of list) {
+            nextItems.push({
+              ...it,
+              folderKey: it.folder,
+              folderLabel: it.folder,
+            });
+          }
+        }
+      } catch (err) {
+        serverErr = err.message || String(err);
+      }
+
+      const idbKeys = await idbListImageKeys();
+      for (const k of idbKeys) {
+        nextItems.push({
+          folder: 'IndexedDB',
+          folderKey: '__idb__',
+          folderLabel: '本地缓存',
+          filename: k,
+          ref: `idb://${k}`,
+          storage: 'idb',
+          isPlugin: true,
+        });
+      }
+
+      galleryItems = nextItems;
+      const aliveRefs = new Set(nextItems.map((it) => it.ref));
+      for (const r of Array.from(selectedRefs)) {
+        if (!aliveRefs.has(r)) selectedRefs.delete(r);
+      }
+
+      galleryLoading = false;
+      refreshGalleryBtn.disabled = false;
+      refreshGalleryBtn.textContent = '刷新图库';
+      galleryStatusEl.textContent = serverErr
+        ? `读取酒馆图片目录提示：${serverErr}（下方仍列出本地缓存图片）`
+        : '勾选图片可批量彻底删除，或点击缩略图放大预览。';
+      syncFolderOptions();
+      renderGalleryGrid();
+    }
+
+    triggerGalleryLoad = () => {
+      if (!galleryLoaded && !galleryLoading) {
+        refreshGalleryView();
+      }
+    };
+
+    folderSelect.addEventListener('change', () => {
+      selectedFolder = folderSelect.value;
+      resetBatchArm();
+      renderGalleryGrid();
+    });
+    refreshGalleryBtn.addEventListener('click', () => refreshGalleryView());
+    selectAllBtn.addEventListener('click', () => {
+      resetBatchArm();
+      for (const it of getFilteredGalleryItems()) {
+        selectedRefs.add(it.ref);
+      }
+      renderGalleryGrid();
+    });
+    clearSelBtn.addEventListener('click', () => {
+      resetBatchArm();
+      selectedRefs.clear();
+      renderGalleryGrid();
+    });
+    batchDelBtn.addEventListener('click', async () => {
+      if (selectedRefs.size === 0 || galleryLoading) return;
+      if (!armedBatchDel) {
+        armedBatchDel = true;
+        batchDelBtn.classList.add('armed');
+        batchDelBtn.textContent = `确认永久删 ${selectedRefs.size} 张？`;
+        batchDelTimer = setTimeout(() => {
+          resetBatchArm();
+          updateGalleryMeta(getFilteredGalleryItems());
+        }, 3000);
+        return;
+      }
+      resetBatchArm();
+      const targets = Array.from(selectedRefs);
+      batchDelBtn.disabled = true;
+      batchDelBtn.textContent = '批量删除中...';
+      const succeeded = new Set();
+      const errors = [];
+      for (const ref of targets) {
+        const r = await deleteStoredImageRef(ref);
+        if (r.ok) {
+          succeeded.add(ref);
+          selectedRefs.delete(ref);
+        } else {
+          errors.push(r.error || ref);
+        }
+      }
+      if (succeeded.size > 0) {
+        galleryItems = galleryItems.filter((it) => !succeeded.has(it.ref));
+        purgeDeletedRefsFromCurrentChat(succeeded);
+      }
+      if (errors.length === 0) {
+        window.toastr?.success?.(`已从本地彻底删除 ${succeeded.size} 张图片`);
+      } else {
+        window.toastr?.warning?.(`已删除 ${succeeded.size} 张，${errors.length} 张失败：${errors[0]}`);
+      }
+      renderGalleryGrid();
+    });
+
+    // =====================================================
+    // Tab 5: 设置日志
     // =====================================================
     const paneDiag = tabPanes.diag;
     paneDiag.appendChild(
@@ -3223,7 +3796,7 @@
 
     const drawer = el('div', 'inline-drawer');
     const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
-    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.4.0)');
+    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.5.0)');
     const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
     toggle.append(titleB, icon);
 
