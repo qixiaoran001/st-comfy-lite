@@ -1423,11 +1423,11 @@
     textarea.value = slot.prompt || '';
 
     const actions = el('div', 'stcl-modal-actions');
-    const cancelBtn = el('button', 'stcl-mini-btn', '取消');
+    const cancelBtn = el('button', 'stcl-btn stcl-btn-ghost', '取消');
     cancelBtn.type = 'button';
-    const saveOnlyBtn = el('button', 'stcl-mini-btn', '保存提示词');
+    const saveOnlyBtn = el('button', 'stcl-btn', '保存提示词');
     saveOnlyBtn.type = 'button';
-    const saveAndDrawBtn = el('button', 'menu_button', '保存并生图');
+    const saveAndDrawBtn = el('button', 'stcl-btn stcl-btn-primary', '保存并生图');
     saveAndDrawBtn.type = 'button';
 
     const closeModal = () => backdrop.remove();
@@ -1494,7 +1494,7 @@
     const mainBtn = el(
       'button',
       'stcl-slot-main-btn',
-      isRunning ? `⏳ 电脑绘图中：${slot.title || '剧情插图'}...` : `🎨 生成插图：${slot.title || '剧情插图'}`
+      isRunning ? `电脑绘图中 · ${slot.title || '剧情插图'}...` : `绘入此幕 · ${slot.title || '剧情插图'}`
     );
     mainBtn.type = 'button';
     mainBtn.disabled = Boolean(isRunning);
@@ -1502,13 +1502,13 @@
 
     const tools = el('div', 'stcl-slot-tools');
     if (isRunning) {
-      const cancelBtn = el('button', 'stcl-mini-btn', '取消');
+      const cancelBtn = el('button', 'stcl-btn stcl-btn-sm', '取消');
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => activeGpuJob?.abortController?.abort());
       tools.appendChild(cancelBtn);
     }
 
-    const editBtn = el('button', 'stcl-mini-btn', '✏️ 改词');
+    const editBtn = el('button', 'stcl-btn stcl-btn-sm', '改词');
     editBtn.type = 'button';
     tools.appendChild(editBtn);
 
@@ -1548,7 +1548,7 @@
       const pager = el('div', 'stcl-pager');
       const nav = el('div', 'stcl-pager-nav');
       if (slot.images.length > 1) {
-        const prevBtn = el('button', 'stcl-mini-btn', '◀');
+        const prevBtn = el('button', 'stcl-btn stcl-btn-sm', '‹');
         prevBtn.type = 'button';
         prevBtn.addEventListener('click', () => {
           slot.activeIndex = (idx - 1 + slot.images.length) % slot.images.length;
@@ -1556,7 +1556,7 @@
           renderMessageSlots(mesId);
         });
         const countSpan = el('span', '', `${idx + 1} / ${slot.images.length}`);
-        const nextBtn = el('button', 'stcl-mini-btn', '▶');
+        const nextBtn = el('button', 'stcl-btn stcl-btn-sm', '›');
         nextBtn.type = 'button';
         nextBtn.addEventListener('click', () => {
           slot.activeIndex = (idx + 1) % slot.images.length;
@@ -1569,12 +1569,12 @@
       }
 
       const actions = el('div', 'stcl-slot-tools');
-      const redrawBtn = el('button', 'stcl-mini-btn', '🔄 重画');
+      const redrawBtn = el('button', 'stcl-btn stcl-btn-sm', '重画');
       redrawBtn.type = 'button';
       redrawBtn.disabled = Boolean(isRunning);
       redrawBtn.addEventListener('click', () => triggerSlotGenerate(mesId, slotIndex));
 
-      const delBtn = el('button', 'stcl-mini-btn', '🗑 删图');
+      const delBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删图');
       delBtn.type = 'button';
       delBtn.addEventListener('click', async () => {
         const removed = slot.images.splice(idx, 1)[0];
@@ -1668,7 +1668,7 @@
           const cleaned = cleanNarrativeText(rawMes, settings.customStripPatterns);
           if (cleaned.cleanText.length >= 40) {
             const triggerBar = el('div', 'stcl-trigger-bar');
-            const triggerBtn = el('button', 'stcl-trigger-btn', '✨ 分析本楼，生成 2~3 个插图按钮');
+            const triggerBtn = el('button', 'stcl-trigger-btn', '分析本楼段落，生成插图位');
             triggerBtn.type = 'button';
             triggerBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
             triggerBar.appendChild(triggerBtn);
@@ -1684,7 +1684,7 @@
       }
 
       if (record.status === 'analyzing') {
-        const notice = el('div', 'stcl-slot stcl-floor-notice', '⏳ 正在分析本楼剧情，准备插图按钮...');
+        const notice = el('div', 'stcl-slot stcl-floor-notice', '正在分析本楼剧情，准备插图位...');
         mesText.appendChild(notice);
         return;
       }
@@ -1694,10 +1694,10 @@
         errCard.appendChild(el('div', 'stcl-slot-error', `未能自动生成插图位：${record.error || '未知错误'}`));
         const btns = el('div', 'stcl-btn-row');
         btns.style.marginTop = '6px';
-        const retryBtn = el('button', 'stcl-mini-btn', '重新分析本楼');
+        const retryBtn = el('button', 'stcl-btn stcl-btn-sm', '重新分析本楼');
         retryBtn.type = 'button';
         retryBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
-        const manualBtn = el('button', 'stcl-mini-btn', '✏️ 手动填词生图');
+        const manualBtn = el('button', 'stcl-btn stcl-btn-sm', '手动填词生图');
         manualBtn.type = 'button';
         manualBtn.addEventListener('click', () => {
           const paras = findNarrativeParagraphs(mesText);
@@ -1853,13 +1853,14 @@
   }
 
   function mkCheck(labelText, checked, onChange) {
-    const row = el('div', 'stcl-field-row');
-    const lbl = el('label', 'stcl-label', labelText);
+    const row = el('label', 'stcl-field-row');
+    row.appendChild(el('span', 'stcl-label', labelText));
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    cb.className = 'stcl-switch';
     cb.checked = Boolean(checked);
     cb.addEventListener('change', () => onChange(cb.checked));
-    row.append(lbl, cb);
+    row.appendChild(cb);
     return { row, cb };
   }
 
@@ -1938,11 +1939,12 @@
     }
     if (existing) return;
 
-    const fab = el('button', 'stcl-fab', '🎨');
+    const fab = el('button', 'stcl-fab');
     fab.id = 'stcl_fab';
     fab.type = 'button';
-    fab.title = '打开 ComfyUI 插图控制面板（长按可拖动位置）';
-    fab.setAttribute('aria-label', '打开 ComfyUI 插图控制面板');
+    fab.title = '打开绘卷坊控制中心（长按可拖动位置）';
+    fab.setAttribute('aria-label', '打开绘卷坊控制中心');
+    fab.appendChild(el('span', 'stcl-fab-glyph', '绘'));
 
     const initPos = loadFabPos();
     fab.style.left = `${initPos.left}px`;
@@ -2025,7 +2027,7 @@
 
     if (vault.length === 0) {
       container.appendChild(
-        el('div', 'stcl-hint', '角色仓库暂时为空。可点上方“＋ 新建角色”手填，或展开下方“📖 从世界书提取角色”。')
+        el('div', 'stcl-empty', '角色卷宗尚无记录。可点上方「新建角色」手填，或展开下方「从世界书提取角色」。')
       );
       return [];
     }
@@ -2034,11 +2036,42 @@
 
     vault.forEach((item) => {
       const card = el('div', 'stcl-char-vault-item');
-      const head = el('div', 'stcl-char-card-head');
 
-      const enableLbl = el('label', 'stcl-check-pill');
+      // Row 1: 角色名 + 状态标签
+      const topRow = el('div', 'stcl-char-top');
+      const nameInput = isolateField(el('input', 'stcl-input'));
+      nameInput.placeholder = '角色姓名';
+      nameInput.value = item.name || '';
+      nameInput.setAttribute('aria-label', '角色姓名');
+
+      const saveState = el('span', 'stcl-pill pos', '已保存');
+      topRow.append(nameInput, saveState);
+
+      // Row 2: 别名 + 镜头外貌描写
+      const fieldsWrap = el('div', 'stcl-char-fields');
+
+      const aliasField = el('div', 'stcl-field');
+      aliasField.appendChild(el('label', 'stcl-label', '识别别名（逗号隔开，如：师尊, 宫主）'));
+      const aliasInput = isolateField(el('input', 'stcl-input'));
+      aliasInput.placeholder = '用于从剧情正文自动识别人物身份';
+      aliasInput.value = Array.isArray(item.aliases) ? item.aliases.join(', ') : '';
+      aliasField.appendChild(aliasInput);
+
+      const appField = el('div', 'stcl-field');
+      appField.appendChild(el('label', 'stcl-label', '镜头外貌描写（60~90字，只写可拍摄特征）'));
+      const appInput = isolateField(el('textarea', 'stcl-textarea'));
+      appInput.placeholder = '年龄感、脸型眉眼、发色发型、肤色体态、日常服饰等客观视觉描写';
+      appInput.value = item.appearance || '';
+      appField.appendChild(appInput);
+
+      fieldsWrap.append(aliasField, appField);
+
+      // Row 3: 本卡启用开关 + 删除 / 保存动作
+      const footRow = el('div', 'stcl-char-foot');
+      const enableLbl = el('label', 'stcl-switch-label');
       const enableCb = document.createElement('input');
       enableCb.type = 'checkbox';
+      enableCb.className = 'stcl-switch';
       enableCb.checked = enabledSet.has(item.id);
       enableCb.addEventListener('change', () => {
         setCharEnabledForCard(item.id, enableCb.checked, cardKey);
@@ -2046,32 +2079,18 @@
       });
       enableLbl.append(enableCb, document.createTextNode('本卡启用'));
 
-      const nameInput = isolateField(el('input', 'stcl-input'));
-      nameInput.placeholder = '角色名';
-      nameInput.value = item.name || '';
-
-      const saveState = el('span', 'stcl-save-flash', '✅ 已保存');
-      const saveBtn = el('button', 'stcl-mini-btn stcl-btn-save', '💾 保存');
+      const actionWrap = el('div', 'stcl-char-actions');
+      const delBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除');
+      delBtn.type = 'button';
+      const saveBtn = el('button', 'stcl-btn stcl-btn-primary stcl-btn-sm', '保存');
       saveBtn.type = 'button';
 
-      const delBtn = el('button', 'stcl-mini-btn', '🗑 删除');
-      delBtn.type = 'button';
       let armedDelete = false;
       let delTimer = null;
 
-      head.append(enableLbl, nameInput, saveState, saveBtn, delBtn);
-
-      const aliasInput = isolateField(el('input', 'stcl-input'));
-      aliasInput.placeholder = '识别别名（用逗号隔开，如：师尊, 宫主, 姐姐）';
-      aliasInput.value = Array.isArray(item.aliases) ? item.aliases.join(', ') : '';
-
-      const appInput = isolateField(el('textarea', 'stcl-textarea'));
-      appInput.placeholder = '60~90字镜头可见外貌描写（年龄感、眉眼发色、肤色、体态比例、默认日常服饰）';
-      appInput.value = item.appearance || '';
-
       const markDirty = () => {
-        saveState.textContent = '● 待保存';
-        saveState.classList.add('dirty');
+        saveState.textContent = '待保存';
+        saveState.className = 'stcl-pill warn';
       };
       nameInput.addEventListener('input', markDirty);
       aliasInput.addEventListener('input', markDirty);
@@ -2084,8 +2103,8 @@
           aliases: aliasInput.value,
           appearance: appInput.value,
         });
-        saveState.textContent = '✅ 已保存';
-        saveState.classList.remove('dirty');
+        saveState.textContent = '已保存';
+        saveState.className = 'stcl-pill pos';
         if (!silentToast) {
           window.toastr?.success?.(`已保存角色「${nameInput.value.trim() || '未命名角色'}」`);
         }
@@ -2097,10 +2116,12 @@
       delBtn.addEventListener('click', () => {
         if (!armedDelete) {
           armedDelete = true;
-          delBtn.textContent = '确认删除?';
+          delBtn.textContent = '确认删除';
+          delBtn.classList.add('armed');
           delTimer = setTimeout(() => {
             armedDelete = false;
-            delBtn.textContent = '🗑 删除';
+            delBtn.textContent = '删除';
+            delBtn.classList.remove('armed');
           }, 3000);
           return;
         }
@@ -2110,7 +2131,9 @@
         window.toastr?.info?.(`已删除角色「${item.name}」`);
       });
 
-      card.append(head, aliasInput, appInput);
+      actionWrap.append(delBtn, saveBtn);
+      footRow.append(enableLbl, actionWrap);
+      card.append(topRow, fieldsWrap, footRow);
       container.appendChild(card);
     });
 
@@ -2129,14 +2152,20 @@
     panel.addEventListener('click', (e) => e.stopPropagation());
 
     const head = el('div', 'stcl-panel-head');
+    const brand = el('div', 'stcl-brand');
+    const seal = el('span', 'stcl-seal-mark', '绘');
+    seal.setAttribute('aria-hidden', 'true');
     const titleWrap = el('div', 'stcl-panel-title-wrap');
+    const h1 = el('h1', 'stcl-panel-title', '绘卷坊');
     titleWrap.append(
-      el('div', 'stcl-panel-title', '🎨 ComfyUI 极简插图 · 控制中心'),
-      el('div', 'stcl-panel-sub', `当前角色卡标识：${getActiveCharKey()}`)
+      h1,
+      el('div', 'stcl-panel-sub', `当前角色卡：${getActiveCharKey()}`)
     );
+    brand.append(seal, titleWrap);
     const closeBtn = el('button', 'stcl-modal-close', '×');
     closeBtn.type = 'button';
-    head.append(titleWrap, closeBtn);
+    closeBtn.setAttribute('aria-label', '关闭控制中心');
+    head.append(brand, closeBtn);
 
     const closeModal = () => {
       refreshOpenVaultUi = null;
@@ -2149,12 +2178,13 @@
 
     // --- 4 标签页导航 ---
     const tabsBar = el('div', 'stcl-tabs');
+    tabsBar.setAttribute('role', 'tablist');
     const body = el('div', 'stcl-panel-body');
 
     const tabDefs = [
-      { id: 'chars', label: '角色仓库' },
-      { id: 'llm', label: '轻量模型' },
-      { id: 'comfy', label: '电脑生图' },
+      { id: 'chars', label: '角色卷宗' },
+      { id: 'llm', label: '轻量编导' },
+      { id: 'comfy', label: '电脑画坊' },
       { id: 'diag', label: '设置日志' },
     ];
     const tabBtns = {};
@@ -2164,6 +2194,7 @@
       for (const def of tabDefs) {
         const active = def.id === tabId;
         tabBtns[def.id].classList.toggle('active', active);
+        tabBtns[def.id].setAttribute('aria-selected', active ? 'true' : 'false');
         tabPanes[def.id].hidden = !active;
       }
       if (tabId === 'diag') refreshDiagView();
@@ -2172,6 +2203,7 @@
     for (const def of tabDefs) {
       const btn = el('button', 'stcl-tab-btn', def.label);
       btn.type = 'button';
+      btn.setAttribute('role', 'tab');
       btn.addEventListener('click', () => switchTab(def.id));
       tabBtns[def.id] = btn;
       tabsBar.appendChild(btn);
@@ -2183,16 +2215,18 @@
     }
 
     // =====================================================
-    // Tab 1: 角色仓库（跨卡复用 + 编辑保存 + 折叠世界书提取）
+    // Tab 1: 角色卷宗（跨卡复用 + 编辑保存 + 折叠世界书提取）
     // =====================================================
     const paneChars = tabPanes.chars;
+    const toolbar = el('div', 'stcl-toolbar');
     const summaryBadge = el('div', 'stcl-badge', '');
     const vaultActionRow = el('div', 'stcl-btn-row');
-    const addCharBtn = el('button', 'menu_button', '＋ 新建角色');
+    const addCharBtn = el('button', 'stcl-btn stcl-btn-primary', '新建角色');
     addCharBtn.type = 'button';
-    const saveAllBtn = el('button', 'menu_button', '💾 保存全部修改');
+    const saveAllBtn = el('button', 'stcl-btn', '保存全部');
     saveAllBtn.type = 'button';
     vaultActionRow.append(addCharBtn, saveAllBtn);
+    toolbar.append(summaryBadge, vaultActionRow);
 
     const vaultListBox = el('div', 'stcl-char-list');
     let currentSaveCallbacks = [];
@@ -2218,13 +2252,13 @@
 
     // 折叠世界书提取区
     const wbDetails = el('details', 'stcl-collapsible');
-    const wbSummary = el('summary', '', '📖 从世界书提取新角色档案（展开使用）');
+    const wbSummary = el('summary', '', '从世界书提取新角色档案');
     const wbInner = el('div', 'stcl-collapsible-body');
 
     const wbControlRow = el('div', 'stcl-btn-row');
-    const loadWbBtn = el('button', 'menu_button', '读取当前角色世界书');
+    const loadWbBtn = el('button', 'stcl-btn', '读取当前角色世界书');
     loadWbBtn.type = 'button';
-    const extractBtn = el('button', 'menu_button', '一键提取所选角色形象');
+    const extractBtn = el('button', 'stcl-btn stcl-btn-primary', '提取所选角色形象');
     extractBtn.type = 'button';
     wbControlRow.append(loadWbBtn, extractBtn);
 
@@ -2289,7 +2323,7 @@
       const src = wbCacheSources[Number(wbSelect.value)];
       if (!src || !Array.isArray(src.entries)) {
         const msg = '请先点“读取当前角色世界书”并选中一份世界书';
-        charStatus.set(`❌ ${msg}`, 'err');
+        charStatus.set(msg, 'err');
         window.toastr?.warning?.(msg);
         return;
       }
@@ -2297,7 +2331,7 @@
         .map((c) => Number(c.dataset.wbEntryIdx));
       if (checkedIndices.length === 0) {
         const msg = '请至少勾选 1 条角色设定条目';
-        charStatus.set(`❌ ${msg}`, 'err');
+        charStatus.set(msg, 'err');
         window.toastr?.warning?.(msg);
         return;
       }
@@ -2351,27 +2385,26 @@
           );
         }
         syncVaultView();
-        const okMsg = `✅ 提取成功：已存入仓库并启用 ${list.length} 位角色（可直接在上方修改并点💾保存）`;
+        const okMsg = `提取成功：已存入卷宗并启用 ${list.length} 位角色，可直接在上方修改后点保存。`;
         charStatus.set(okMsg, 'ok');
         recordDiag({ status: okMsg });
-        window.toastr?.success?.(`已存入仓库并启用 ${list.length} 位角色`);
+        window.toastr?.success?.(`已存入卷宗并启用 ${list.length} 位角色`);
       } catch (err) {
-        const errMsg = `❌ 提取失败：${err.message || err}`;
-        charStatus.set(`${errMsg}\n（请确认“轻量模型”页已填好地址并测试连接通过）`, 'err');
+        const errMsg = `提取失败：${err.message || err}`;
+        charStatus.set(`${errMsg}\n（请确认“轻量编导”页已填好地址并测试连接通过）`, 'err');
         recordDiag({ status: errMsg });
         window.toastr?.error?.(errMsg);
       } finally {
         extractBtn.disabled = false;
-        extractBtn.textContent = '一键提取所选角色形象';
+        extractBtn.textContent = '提取所选角色形象';
       }
     });
 
     wbInner.append(wbControlRow, wbSelect, wbEntriesBox, charStatus.box);
     wbDetails.append(wbSummary, wbInner);
     paneChars.append(
-      summaryBadge,
-      el('div', 'stcl-hint', '所有角色跨角色卡通用。勾选“本卡启用”的档案会在生图时按人名匹配；修改外貌后记得点 💾 保存。'),
-      vaultActionRow,
+      toolbar,
+      el('div', 'stcl-hint', '所有角色跨角色卡通用。打开“本卡启用”的档案会在生图时按人名匹配；修改外貌后记得点击保存。'),
       vaultListBox,
       wbDetails
     );
@@ -2456,9 +2489,9 @@
     });
 
     const llmBtnRow = el('div', 'stcl-btn-row');
-    const fetchModelsBtn = el('button', 'menu_button', '拉取模型列表');
+    const fetchModelsBtn = el('button', 'stcl-btn stcl-btn-primary', '拉取模型列表');
     fetchModelsBtn.type = 'button';
-    const testLlmBtn = el('button', 'menu_button', '测试 LLM 连接');
+    const testLlmBtn = el('button', 'stcl-btn', '测试连接');
     testLlmBtn.type = 'button';
     llmBtnRow.append(fetchModelsBtn, testLlmBtn);
 
@@ -2471,10 +2504,10 @@
         const list = await fetchLlmModels();
         populateModelSelect(list);
         if (settings.llmModel) modelInputField.inp.value = settings.llmModel;
-        llmStatus.set(`✅ 成功拉取 ${list.length} 个模型，当前使用：${settings.llmModel || list[0]}`, 'ok');
+        llmStatus.set(`已拉取 ${list.length} 个模型，当前使用：${settings.llmModel || list[0]}`, 'ok');
         window.toastr?.success?.(`成功拉取 ${list.length} 个模型`);
       } catch (err) {
-        llmStatus.set(`❌ 拉取模型失败：${err.message || err}`, 'err');
+        llmStatus.set(`拉取模型失败：${err.message || err}`, 'err');
         if (!silentOnMissing) window.toastr?.error?.(`拉取模型失败: ${err.message || err}`);
       } finally {
         fetchModelsBtn.disabled = false;
@@ -2495,16 +2528,16 @@
       llmStatus.set('正在发送极简连通测试...');
       try {
         const reply = await callLightweightLlm('只回复 OK 两个字母。', 'ping');
-        llmStatus.set(`✅ 外部模型连接正常（返回：${reply.slice(0, 40)}）`, 'ok');
+        llmStatus.set(`已连通外部模型（返回：${reply.slice(0, 40)}）`, 'ok');
       } catch (err) {
-        llmStatus.set(`❌ 外部模型测试失败：${err.message || err}`, 'err');
+        llmStatus.set(`外部模型测试失败：${err.message || err}`, 'err');
       } finally {
         testLlmBtn.disabled = false;
-        testLlmBtn.textContent = '测试 LLM 连接';
+        testLlmBtn.textContent = '测试连接';
       }
     });
 
-    const baseUrlField = mkInputField('API Base URL（OpenAI 兼容地址）', 'text', 'https://api.example.com/v1', settings.llmBaseUrl, (v) => {
+    const baseUrlField = mkInputField('API Base URL（OpenAI 兼容地址）', 'text', 'https://api.openai.com/v1', settings.llmBaseUrl, (v) => {
       settings.llmBaseUrl = v.trim();
       saveSettings();
       maybeAutoFetchModels();
@@ -2517,9 +2550,9 @@
 
     // 高级：防畸形指令与恢复默认
     const promptDetails = el('details', 'stcl-collapsible');
-    promptDetails.appendChild(el('summary', '', '⚙️ 高级：防畸形生图系统指令（内置 Z-Image 优化）'));
+    promptDetails.appendChild(el('summary', '', '高级：防畸形生图系统指令（内置 Z-Image 优化）'));
     const promptInner = el('div', 'stcl-collapsible-body');
-    const resetPromptBtn = el('button', 'menu_button', '🔄 恢复最新防畸形默认指令');
+    const resetPromptBtn = el('button', 'stcl-btn', '恢复最新防畸形默认指令');
     resetPromptBtn.type = 'button';
 
     const slotPromptField = mkInputField(
@@ -2557,16 +2590,17 @@
     promptInner.append(resetPromptBtn, slotPromptField.wrap, charPromptField.wrap);
     promptDetails.appendChild(promptInner);
 
-    paneLlm.append(
+    const llmCard = el('div', 'stcl-surface-card');
+    llmCard.append(
       llmTransWrap,
       baseUrlField.wrap,
       apiKeyField.wrap,
       llmBtnRow,
       modelSelectWrap,
       modelInputField.wrap,
-      llmStatus.box,
-      promptDetails
+      llmStatus.box
     );
+    paneLlm.append(llmCard, promptDetails);
 
     // =====================================================
     // Tab 3: 电脑生图
@@ -2597,7 +2631,7 @@
     comfyTransWrap.appendChild(comfyTransSelect);
 
     const comfyStatus = mkStatusBox('');
-    const testComfyBtn = el('button', 'menu_button', '测试电脑 ComfyUI 连接');
+    const testComfyBtn = el('button', 'stcl-btn stcl-btn-primary', '测试电脑 ComfyUI 连接');
     testComfyBtn.type = 'button';
     testComfyBtn.addEventListener('click', async () => {
       testComfyBtn.disabled = true;
@@ -2605,10 +2639,10 @@
       comfyStatus.set('正在检测电脑 ComfyUI 连通性...');
       try {
         const msg = await testComfyConnection();
-        comfyStatus.set(`✅ ${msg}`, 'ok');
+        comfyStatus.set(`已连通：${msg}`, 'ok');
         window.toastr?.success?.(msg);
       } catch (err) {
-        const errMsg = `❌ 连接失败：${err.message || err}\n请确认：1) 电脑 ComfyUI 已启动且启动参数带 --listen；2) 电脑与手机在同一局域网且防火墙放行 8188 端口；3) 地址未漏掉端口号。`;
+        const errMsg = `连接失败：${err.message || err}\n请确认：1) 电脑 ComfyUI 已启动且启动参数带 --listen；2) 电脑与手机在同一局域网且防火墙放行 8188 端口；3) 地址未漏掉端口号。`;
         comfyStatus.set(errMsg, 'err');
         window.toastr?.error?.(`ComfyUI 连接失败: ${err.message || err}`);
       } finally {
@@ -2620,7 +2654,7 @@
     const wfField = mkInputField(
       'ComfyUI API 工作流 JSON（只替换 "%prompt%" 和 "%seed%"）',
       'textarea',
-      '点下方“导入工作流 .json”或直接粘贴 API 格式 JSON',
+      '点下方“导入工作流 JSON”或直接粘贴 API 格式 JSON',
       settings.workflowJson,
       (v) => {
         settings.workflowJson = v.trim();
@@ -2632,7 +2666,7 @@
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
     fileInput.style.display = 'none';
-    const importWfBtn = el('button', 'menu_button', '导入工作流 .json');
+    const importWfBtn = el('button', 'stcl-btn', '导入工作流 JSON');
     importWfBtn.type = 'button';
     importWfBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', (e) => {
@@ -2666,7 +2700,8 @@
     const comfyBtnRow = el('div', 'stcl-btn-row');
     comfyBtnRow.append(testComfyBtn, importWfBtn, fileInput);
 
-    paneComfy.append(
+    const comfyCard = el('div', 'stcl-surface-card');
+    comfyCard.append(
       comfyUrlField.wrap,
       comfyTransWrap,
       comfyBtnRow,
@@ -2674,6 +2709,7 @@
       el('div', 'stcl-hint', '提示：电脑端工作流参数由你自行掌控（Turbo 类写实模型建议步数设为 10、CFG=1，避免过度迭代）。'),
       wfField.wrap
     );
+    paneComfy.append(comfyCard);
 
     // =====================================================
     // Tab 4: 设置日志
@@ -2687,14 +2723,14 @@
       }).row
     );
     paneDiag.appendChild(
-      mkCheck('显示页面右下角悬浮球 🎨（关闭后可从酒馆扩展栏重置）', settings.showFloatingBall !== false, (v) => {
+      mkCheck('显示页面右下角悬浮印章（关闭后可从酒馆扩展栏重置）', settings.showFloatingBall !== false, (v) => {
         settings.showFloatingBall = v;
         saveSettings();
         mountFloatingBall();
       }).row
     );
     paneDiag.appendChild(
-      mkCheck('在未分析消息底部显示“✨ 分析本楼”触发按钮（推荐）', settings.showBottomAnalyzeBtn, (v) => {
+      mkCheck('在未分析消息底部显示“分析本楼段落”按钮（推荐）', settings.showBottomAnalyzeBtn, (v) => {
         settings.showBottomAnalyzeBtn = v;
         saveSettings();
         renderAllDisplayedMessages();
@@ -2742,35 +2778,36 @@
 
     const drawer = el('div', 'inline-drawer');
     const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
-    const titleB = el('b', '', 'ComfyUI 极简段落插图 (st-comfy-lite v1.2.0)');
+    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.3.0)');
     const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
     toggle.append(titleB, icon);
 
     const content = el('div', 'inline-drawer-content');
+    const card = el('div', 'stcl-drawer-card');
     const hint = el(
       'div',
       'stcl-hint',
-      '设置项与角色仓库已收拢至页面悬浮球 🎨 中，无需在扩展侧边栏翻找长列表。'
+      '设置项与角色卷宗已收拢至页面右下角悬浮印章中，点按印章即可打开绘卷坊控制中心。'
     );
     const btnRow = el('div', 'stcl-btn-row');
-    btnRow.style.marginTop = '8px';
 
-    const openBtn = el('button', 'menu_button', '🎨 打开控制面板');
+    const openBtn = el('button', 'stcl-btn stcl-btn-primary', '打开绘卷坊面板');
     openBtn.type = 'button';
     openBtn.addEventListener('click', () => openControlCenterModal('chars'));
 
-    const resetBallBtn = el('button', 'menu_button', '📍 显示/重置悬浮球');
+    const resetBallBtn = el('button', 'stcl-btn', '显示/重置悬浮印章');
     resetBallBtn.type = 'button';
     resetBallBtn.addEventListener('click', () => {
       settings.showFloatingBall = true;
       saveSettings();
       resetFloatingBallPosition();
       mountFloatingBall();
-      window.toastr?.success?.('已显示并重置悬浮球到右下角');
+      window.toastr?.success?.('已显示并重置悬浮印章到右下角');
     });
 
     btnRow.append(openBtn, resetBallBtn);
-    content.append(hint, btnRow);
+    card.append(hint, btnRow);
+    content.append(card);
     drawer.append(toggle, content);
     root.appendChild(drawer);
     host.appendChild(root);

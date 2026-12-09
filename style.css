@@ -1,135 +1,732 @@
-/* st-comfy-lite — 极简手机端段落配图插件样式 */
+/* st-comfy-lite v1.3.0 — 绘卷坊 · 水墨宣纸与朱砂印章工坊样式
+ * 基于 taste-skill (achromatic-ledger) 克制排版规范，彻底隔离 SillyTavern 全局样式冲突。
+ */
 
-.stcl-settings .stcl-section {
-  margin-top: 10px;
-  padding: 10px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
-  border-radius: 8px;
-  background: var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.16));
+:root {
+  --stcl-ground: #f3f2ef;
+  --stcl-surface: #fbfbfa;
+  --stcl-raised: #eae8e2;
+  --stcl-border: #dcdad3;
+  --stcl-rule: #e7e5df;
+  --stcl-control: #bfbcb2;
+  --stcl-ink: #1b1b1a;
+  --stcl-muted: #55534e;
+  --stcl-faint: #66645e;
+  --stcl-primary: #1f1f1d;
+  --stcl-primary-ink: #fbfbfa;
+  --stcl-accent: #9e2a2b;
+
+  --stcl-pos-ink: #1f5c41;
+  --stcl-pos-bg: #e2efe8;
+  --stcl-warn-ink: #7a4a12;
+  --stcl-warn-bg: #f5ecd8;
+  --stcl-neg-ink: #9e2a2b;
+  --stcl-neg-bg: #f6e4e4;
+
+  --stcl-font-serif: "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", Georgia, serif;
+  --stcl-font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+
+  --stcl-r-panel: 8px;
+  --stcl-r-control: 4px;
 }
 
-.stcl-section-title {
-  font-size: 0.95em;
-  font-weight: 700;
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.stcl-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-
-.stcl-field-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.stcl-label {
-  font-size: 0.85em;
-  opacity: 0.9;
-}
-
-.stcl-hint {
-  font-size: 0.78em;
-  opacity: 0.72;
-  line-height: 1.45;
-}
-
-.stcl-input,
-.stcl-select,
-.stcl-textarea {
-  width: 100%;
+/* --- 全局宿主防污染基线 --- */
+.stcl-panel,
+.stcl-panel *,
+.stcl-modal,
+.stcl-modal *,
+.stcl-slot,
+.stcl-slot *,
+.stcl-trigger-bar,
+.stcl-trigger-bar *,
+.stcl-fab,
+.stcl-settings .stcl-btn,
+.stcl-settings .stcl-hint {
   box-sizing: border-box;
+  writing-mode: horizontal-tb;
+  font-family: var(--stcl-font-sans);
+  letter-spacing: 0;
+}
+
+.stcl-panel :focus-visible,
+.stcl-modal :focus-visible,
+.stcl-slot :focus-visible,
+.stcl-fab:focus-visible {
+  outline: 2px solid var(--stcl-accent);
+  outline-offset: 2px;
+}
+
+/* --- 统一按钮系统（绝不复用 SillyTavern 的 .menu_button） --- */
+.stcl-btn,
+.stcl-mini-btn {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  margin: 0;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
   font-size: 13px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  word-break: keep-all;
+  flex: 0 0 auto;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.stcl-textarea {
-  min-height: 76px;
-  resize: vertical;
-  font-family: inherit;
-  line-height: 1.45;
+.stcl-btn:hover,
+.stcl-mini-btn:hover {
+  background-color: var(--stcl-raised);
+  border-color: var(--stcl-muted);
 }
 
-.stcl-textarea-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+.stcl-btn:disabled,
+.stcl-mini-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.stcl-btn-primary {
+  background-color: var(--stcl-primary);
+  color: var(--stcl-primary-ink);
+  border-color: var(--stcl-primary);
+}
+
+.stcl-btn-primary:hover {
+  background-color: #343430;
+  border-color: #343430;
+}
+
+.stcl-btn-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--stcl-muted);
+}
+
+.stcl-btn-ghost:hover {
+  background-color: var(--stcl-raised);
+  border-color: transparent;
+  color: var(--stcl-ink);
+}
+
+.stcl-btn-danger {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--stcl-neg-ink);
+}
+
+.stcl-btn-danger:hover {
+  background-color: var(--stcl-neg-bg);
+  border-color: var(--stcl-neg-ink);
+}
+
+.stcl-btn-danger.armed {
+  background-color: var(--stcl-neg-bg);
+  border-color: var(--stcl-neg-ink);
+  font-weight: 600;
+}
+
+.stcl-btn-sm {
+  height: 32px;
+  padding: 0 11px;
   font-size: 12px;
 }
 
 .stcl-btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
-.stcl-wb-list {
-  max-height: 180px;
-  overflow-y: auto;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
+/* --- 表单域（显式覆写 SillyTavern 默认 input/textarea 白底灰字规则） --- */
+.stcl-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stcl-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--stcl-ink);
+  line-height: 1.4;
+}
+
+.stcl-hint {
+  font-size: 13px;
+  color: var(--stcl-muted);
+  line-height: 1.5;
+}
+
+.stcl-input,
+.stcl-select,
+.stcl-textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: none; /* taste-skill-ignore */
+  outline: none;
+}
+
+.stcl-input::placeholder,
+.stcl-textarea::placeholder {
+  color: var(--stcl-faint);
+  opacity: 1;
+}
+
+.stcl-input:focus,
+.stcl-select:focus,
+.stcl-textarea:focus {
+  border-color: var(--stcl-accent);
+}
+
+.stcl-textarea {
+  min-height: 82px;
+  resize: vertical;
+}
+
+.stcl-textarea-code,
+.stcl-diag-box {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* --- 墨韵开关 Toggle --- */
+.stcl-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--stcl-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.stcl-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-raised);
+  position: relative;
+  flex: 0 0 auto;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.stcl-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--stcl-surface);
+  border: 1px solid var(--stcl-control);
+  transition: transform 0.18s ease;
+}
+
+.stcl-switch:checked {
+  background-color: var(--stcl-primary);
+  border-color: var(--stcl-primary);
+}
+
+.stcl-switch:checked::after {
+  transform: translateX(14px);
+  border-color: var(--stcl-primary);
+}
+
+.stcl-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+}
+
+/* --- 扩展侧边栏极简入口 --- */
+.stcl-settings .stcl-drawer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 4px;
+}
+
+.stcl-settings .stcl-hint {
+  color: inherit;
+  opacity: 0.85;
+}
+
+/* --- 悬浮朱砂印章 --- */
+.stcl-fab {
+  position: fixed;
+  z-index: 9990;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--stcl-accent);
+  outline: 1px solid rgba(158, 42, 43, 0.25);
+  outline-offset: -4px;
+  background-color: var(--stcl-surface);
+  color: var(--stcl-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(20, 19, 17, 0.18); /* taste-skill-ignore */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  transition: transform 0.14s ease;
+}
+
+.stcl-fab:hover {
+  transform: scale(1.04);
+}
+
+.stcl-fab.dragging {
+  cursor: grabbing;
+  transform: scale(1.07);
+}
+
+.stcl-fab-glyph {
+  font-family: var(--stcl-font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* --- 控制中心浮层与移动端底部抽屉 --- */
+.stcl-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  z-index: 9996;
+  background-color: rgba(20, 19, 17, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.stcl-panel {
+  width: min(720px, 100%);
+  max-height: min(86dvh, 780px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-ground);
+  color: var(--stcl-ink);
+  box-shadow: 0 12px 32px rgba(20, 19, 17, 0.22); /* taste-skill-ignore */
+  overflow: hidden;
+}
+
+.stcl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: var(--stcl-surface);
+  border-bottom: 1px solid var(--stcl-border);
+  flex: 0 0 auto;
+}
+
+.stcl-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stcl-seal-mark {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  border: 1.5px solid var(--stcl-accent);
+  color: var(--stcl-accent);
+  background-color: var(--stcl-surface);
+  font-family: var(--stcl-font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stcl-panel-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stcl-panel-title {
+  margin: 0;
+  font-family: var(--stcl-font-serif);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--stcl-ink);
+}
+
+.stcl-panel-sub {
+  font-size: 12px;
+  color: var(--stcl-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stcl-modal-close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.stcl-modal-close:hover {
+  background-color: var(--stcl-raised);
+}
+
+/* --- 克制下划线式四标签导航 --- */
+.stcl-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0 12px;
+  background-color: var(--stcl-surface);
+  border-bottom: 1px solid var(--stcl-border);
+  flex: 0 0 auto;
+}
+
+.stcl-tab-btn {
+  position: relative;
+  min-height: 42px;
+  padding: 8px 4px;
+  margin: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--stcl-muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.stcl-tab-btn:hover {
+  color: var(--stcl-ink);
+}
+
+.stcl-tab-btn.active {
+  color: var(--stcl-ink);
+  font-weight: 600;
+}
+
+.stcl-tab-btn.active::after {
+  content: "";
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--stcl-accent);
+}
+
+/* --- 控制中心正文滚动区 --- */
+.stcl-panel-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px 20px;
+}
+
+.stcl-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stcl-tab-pane[hidden] {
+  display: none;
+}
+
+.stcl-surface-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+}
+
+.stcl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stcl-section-title {
+  margin: 4px 0 0;
+  font-family: var(--stcl-font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--stcl-ink);
+}
+
+/* --- 状态标签（矿物颜料淡底深字） --- */
+.stcl-pill,
+.stcl-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  background-color: var(--stcl-raised);
+  color: var(--stcl-ink);
+}
+
+.stcl-pill.pos,
+.stcl-badge.ok {
+  background-color: var(--stcl-pos-bg);
+  color: var(--stcl-pos-ink);
+}
+
+.stcl-pill.warn,
+.stcl-badge.warn {
+  background-color: var(--stcl-warn-bg);
+  color: var(--stcl-warn-ink);
+}
+
+.stcl-pill.neg {
+  background-color: var(--stcl-neg-bg);
+  color: var(--stcl-neg-ink);
+}
+
+/* --- 角色卷宗三行宣纸卡片 --- */
+.stcl-char-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stcl-char-vault-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+}
+
+.stcl-char-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stcl-char-top .stcl-input {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.stcl-char-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stcl-char-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--stcl-rule);
+}
+
+.stcl-char-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --- 折叠面板（世界书提取 / 高级系统指令） --- */
+.stcl-collapsible {
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+  padding: 10px 14px;
+}
+
+.stcl-collapsible > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--stcl-ink);
+  user-select: none;
+  list-style: none;
+}
+
+.stcl-collapsible > summary::before {
+  content: "▸ ";
+  color: var(--stcl-muted);
+}
+
+.stcl-collapsible[open] > summary::before {
+  content: "▾ ";
+}
+
+.stcl-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--stcl-rule);
+}
+
+.stcl-wb-list {
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--stcl-border);
+  border-radius: var(--stcl-r-control);
+  background-color: var(--stcl-ground);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .stcl-wb-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.84em;
-  line-height: 1.35;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--stcl-ink);
+  line-height: 1.4;
 }
 
 .stcl-wb-item input[type="checkbox"] {
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
+  accent-color: var(--stcl-primary);
 }
 
-.stcl-char-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
+.stcl-empty {
+  padding: 20px 14px;
+  border: 1px dashed var(--stcl-control);
+  border-radius: var(--stcl-r-panel);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-muted);
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.55;
 }
 
-.stcl-char-card {
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-  border-radius: 6px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  background: rgba(0, 0, 0, 0.12);
+/* --- 状态提示条与诊断输出 --- */
+.stcl-inline-status {
+  padding: 9px 12px;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.stcl-char-card-head {
-  display: flex;
-  gap: 6px;
-  align-items: center;
+.stcl-inline-status.ok {
+  border-color: var(--stcl-pos-ink);
+  background-color: var(--stcl-pos-bg);
+  color: var(--stcl-pos-ink);
 }
 
-/* 对话段落内的极简生图卡片 */
+.stcl-inline-status.err {
+  border-color: var(--stcl-neg-ink);
+  background-color: var(--stcl-neg-bg);
+  color: var(--stcl-neg-ink);
+}
+
+.stcl-diag-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* --- 正文消息楼层内插图位卡片（水墨宣纸质感 + 朱砂左竖线） --- */
 .stcl-slot {
-  margin: 8px 0 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-  border-radius: 8px;
-  background: var(--SmartThemeBlurTintColor, rgba(20, 22, 28, 0.35));
-  font-size: 0.92em;
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--stcl-border);
+  border-left: 3px solid var(--stcl-accent);
+  border-radius: var(--stcl-r-panel);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-size: 14px;
 }
 
 .stcl-slot-bar {
@@ -137,27 +734,31 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stcl-slot-main-btn {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 36px;
   text-align: left;
-  padding: 7px 11px;
-  border-radius: 6px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.25));
-  background: rgba(255, 255, 255, 0.08);
-  color: inherit;
-  cursor: pointer;
-  font-size: 0.9em;
-  line-height: 1.35;
+  padding: 6px 12px;
+  margin: 0;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-ground);
+  color: var(--stcl-ink);
+  font-family: var(--stcl-font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
   white-space: normal;
   word-break: break-word;
+  cursor: pointer;
 }
 
 .stcl-slot-main-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background-color: var(--stcl-raised);
 }
 
 .stcl-slot-main-btn:disabled {
@@ -169,65 +770,38 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-}
-
-.stcl-mini-btn {
-  padding: 5px 9px;
-  min-height: 30px;
-  border-radius: 6px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  cursor: pointer;
-  font-size: 0.82em;
-  line-height: 1.2;
-}
-
-.stcl-mini-btn:hover {
-  background: rgba(255, 255, 255, 0.13);
-}
-
-.stcl-slot-editor {
-  margin-top: 8px;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 }
 
 .stcl-slot-meta {
-  font-size: 0.78em;
-  opacity: 0.76;
-}
-
-.stcl-slot-status {
   margin-top: 6px;
-  font-size: 0.82em;
-  opacity: 0.88;
+  font-size: 12px;
+  color: var(--stcl-muted);
 }
 
 .stcl-slot-error {
   margin-top: 6px;
-  font-size: 0.82em;
-  color: #f87171;
+  font-size: 12px;
+  color: var(--stcl-neg-ink);
   word-break: break-word;
 }
 
 .stcl-img-wrap {
-  margin-top: 8px;
+  margin-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stcl-img {
   display: block;
   width: 100%;
-  max-height: 70vh;
+  max-height: 70dvh;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--stcl-r-control);
   cursor: zoom-in;
-  background: rgba(0, 0, 0, 0.22);
+  background-color: var(--stcl-ground);
+  border: 1px solid var(--stcl-border);
 }
 
 .stcl-pager {
@@ -235,134 +809,68 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stcl-pager-nav {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.82em;
-}
-
-/* 图片全屏预览弹窗 */
-.stcl-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 99999;
-  background: rgba(0, 0, 0, 0.88);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-}
-
-.stcl-lightbox img {
-  max-width: 96vw;
-  max-height: 92vh;
-  object-fit: contain;
-  border-radius: 6px;
-}
-
-.stcl-lightbox-close {
-  position: fixed;
-  top: 14px;
-  right: 16px;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(20, 20, 20, 0.8);
-  color: #fff;
-  font-size: 20px;
-  cursor: pointer;
-}
-
-.stcl-diag-box {
+  gap: 8px;
   font-size: 12px;
-  line-height: 1.45;
-  padding: 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.22);
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 220px;
-  overflow-y: auto;
+  color: var(--stcl-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-/* 设置面板内联状态提示条（常驻可见，不自动消失） */
-.stcl-inline-status {
-  margin-top: 6px;
-  padding: 7px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.45;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
-  background: rgba(0, 0, 0, 0.18);
-  word-break: break-word;
-  white-space: pre-wrap;
-}
-
-.stcl-inline-status.ok {
-  border-color: rgba(74, 222, 128, 0.45);
-  background: rgba(22, 101, 52, 0.25);
-  color: #bbf7d0;
-}
-
-.stcl-inline-status.err {
-  border-color: rgba(248, 113, 113, 0.5);
-  background: rgba(127, 29, 29, 0.28);
-  color: #fecaca;
-}
-
-/* 未分析楼层底部的一键触发条 */
+/* --- 楼层底部触发按钮 --- */
 .stcl-trigger-bar {
   margin: 10px 0 6px;
   display: flex;
-  justify-content: flex-start;
 }
 
 .stcl-trigger-btn {
   width: 100%;
-  padding: 8px 12px;
-  min-height: 36px;
-  border-radius: 8px;
-  border: 1px dashed var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.28));
-  background: rgba(255, 255, 255, 0.05);
-  color: inherit;
-  cursor: pointer;
-  font-size: 0.88em;
-  line-height: 1.35;
+  min-height: 38px;
+  padding: 8px 14px;
+  margin: 0;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-size: 13px;
+  font-weight: 500;
   text-align: center;
+  cursor: pointer;
 }
 
 .stcl-trigger-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background-color: var(--stcl-raised);
 }
 
-/* 独立提示词编辑弹窗（挂载在 body，彻底脱离 #chat，避免手机键盘闪退） */
+/* --- 提示词编辑弹窗 --- */
 .stcl-modal-backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100dvh;
   z-index: 99998;
-  background: rgba(0, 0, 0, 0.68);
+  background-color: rgba(20, 19, 17, 0.58);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 6vh 12px 12px;
+  padding: 6dvh 12px 12px;
   overflow-y: auto;
 }
 
 .stcl-modal {
   width: min(560px, 100%);
-  border-radius: 10px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.24));
-  background: var(--SmartThemeBlurTintColor, #1c1f26);
-  color: var(--SmartThemeBodyColor, #f1f5f9);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-ground);
+  color: var(--stcl-ink);
+  box-shadow: 0 12px 32px rgba(20, 19, 17, 0.24); /* taste-skill-ignore */
   overflow: hidden;
 }
 
@@ -371,26 +879,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  font-weight: 700;
-  font-size: 0.95em;
-}
-
-.stcl-modal-close {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
-  background: rgba(255, 255, 255, 0.08);
-  color: inherit;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
+  padding: 12px 14px;
+  background-color: var(--stcl-surface);
+  border-bottom: 1px solid var(--stcl-border);
+  font-family: var(--stcl-font-serif);
+  font-weight: 600;
+  font-size: 16px;
 }
 
 .stcl-modal-body {
-  padding: 12px 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -398,17 +896,17 @@
 
 .stcl-modal-textarea {
   width: 100%;
-  min-height: 140px;
-  max-height: 42vh;
+  min-height: 150px;
+  max-height: 44dvh;
   box-sizing: border-box;
   padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.24));
-  background: rgba(0, 0, 0, 0.28);
-  color: inherit;
-  font-family: inherit;
+  border-radius: var(--stcl-r-control);
+  border: 1px solid var(--stcl-control);
+  background-color: var(--stcl-surface);
+  color: var(--stcl-ink);
+  font-family: var(--stcl-font-sans);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   resize: vertical;
 }
 
@@ -419,216 +917,78 @@
   gap: 8px;
 }
 
-/* --- v1.2.0 悬浮球与四标签控制中心 --- */
-.stcl-fab {
-  position: fixed;
-  z-index: 9990;
-  width: 48px;
-  height: 48px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(24, 28, 38, 0.86);
-  color: #f8fafc;
-  font-size: 21px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: grab;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-
-.stcl-fab:hover {
-  transform: scale(1.05);
-}
-
-.stcl-fab.dragging {
-  cursor: grabbing;
-  transform: scale(1.08);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
-}
-
-.stcl-panel-backdrop {
+/* --- 图片全屏预览灯箱 --- */
+.stcl-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 9996;
-  background: rgba(8, 10, 15, 0.72);
+  z-index: 99999;
+  background-color: rgba(15, 14, 12, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 12px;
 }
 
-.stcl-panel {
-  width: min(600px, 100%);
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  border-radius: 12px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
-  background: var(--SmartThemeBlurTintColor, #1c1f26);
-  color: var(--SmartThemeBodyColor, #f1f5f9);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  overflow: hidden;
+.stcl-lightbox img {
+  max-width: 96vw;
+  max-height: 92dvh;
+  object-fit: contain;
+  border-radius: var(--stcl-r-control);
 }
 
-.stcl-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  flex: 0 0 auto;
-}
-
-.stcl-panel-title-wrap {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.stcl-panel-title {
-  font-weight: 700;
-  font-size: 0.96em;
-}
-
-.stcl-panel-sub {
-  font-size: 0.76em;
-  opacity: 0.72;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.stcl-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-  background: rgba(0, 0, 0, 0.16);
-  flex: 0 0 auto;
-}
-
-.stcl-tab-btn {
-  min-height: 36px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  font-size: 0.85em;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.stcl-tab-btn.active {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.55);
-  color: #e0f2fe;
-}
-
-.stcl-panel-body {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 12px 14px 16px;
-}
-
-.stcl-tab-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.stcl-tab-pane[hidden] {
-  display: none;
-}
-
-.stcl-badge {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  padding: 4px 10px;
+.stcl-lightbox-close {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
-  font-size: 0.8em;
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-}
-
-.stcl-badge.ok {
-  background: rgba(34, 197, 94, 0.16);
-  border-color: rgba(34, 197, 94, 0.4);
-  color: #bbf7d0;
-}
-
-.stcl-badge.warn {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: #fde68a;
-}
-
-.stcl-char-vault-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.stcl-check-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.82em;
-  white-space: nowrap;
+  border: 1px solid rgba(251, 251, 250, 0.4);
+  background-color: rgba(27, 27, 26, 0.82);
+  color: #fbfbfa;
+  font-size: 20px;
   cursor: pointer;
 }
 
-.stcl-save-flash {
-  font-size: 0.78em;
-  white-space: nowrap;
-  color: #86efac;
+/* --- 手机端全兼容响应式规则（彻底杜绝顶部截断与输入放大） --- */
+@media (max-width: 640px) {
+  .stcl-panel-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .stcl-panel {
+    width: 100%;
+    height: min(90dvh, calc(100dvh - 12px));
+    max-height: calc(100dvh - 12px);
+    border-radius: 10px 10px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .stcl-modal-backdrop {
+    padding: 12px;
+  }
+
+  .stcl-panel .stcl-input,
+  .stcl-panel .stcl-select,
+  .stcl-panel .stcl-textarea,
+  .stcl-modal .stcl-modal-textarea {
+    font-size: 16px;
+  }
+
+  .stcl-panel .stcl-textarea {
+    min-height: 104px;
+  }
 }
 
-.stcl-save-flash.dirty {
-  color: #fcd34d;
-}
-
-.stcl-btn-save {
-  border-color: rgba(56, 189, 248, 0.45);
-}
-
-.stcl-collapsible {
-  border-radius: 8px;
-  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
-  background: rgba(0, 0, 0, 0.16);
-  padding: 8px 10px;
-}
-
-.stcl-collapsible > summary {
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 0.88em;
-  user-select: none;
-}
-
-.stcl-collapsible-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
+@media (prefers-reduced-motion: reduce) {
+  .stcl-btn,
+  .stcl-mini-btn,
+  .stcl-fab,
+  .stcl-switch,
+  .stcl-switch::after,
+  .stcl-tab-btn {
+    transition-duration: 0.01ms !important;
+  }
 }
