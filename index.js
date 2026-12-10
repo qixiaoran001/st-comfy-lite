@@ -11,7 +11,7 @@
   const MAX_CLEAN_LEN_FOR_SLOT_LLM = 12000;
 
   const DEFAULT_CHAR_EXTRACT_PROMPT = [
-    '你是影视造型视觉建档助手。请阅读用户提供的世界书角色设定，为每个被选中的角色提炼一份供写实人像生图模型（Z-Image-Turbo / Qwen3 自然语言）使用的分部位视觉档案。',
+    '你是影视造型视觉建档助手。请阅读用户提供的世界书角色设定，为每个被选中的角色提炼一份供中文自然语言写实生图大模型（MOSS-Image / Z-Image 等）使用的分部位视觉档案。',
     '',
     '必须严格遵守：',
     '1. 仅输出合法 JSON，不要输出任何前言、解释或 Markdown 代码块，结构如下：',
@@ -20,60 +20,68 @@
     '    {',
     '      "name": "角色正式名",',
     '      "aliases": ["常用称呼1", "常用称呼2"],',
-    '      "appearance": "固定容貌与体态描写：涵盖视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材比例轮廓（用自然视觉词完整保留设定细节，禁止数字三围或罩杯，禁止省略特征）",',
-    '      "upperOutfit": "默认日常上装描写：上衣款式、领口袖口、领结配饰、外套材质与配色等镜头可见细节",',
+    '      "appearance": "固定容貌与体态描写：必须用最直白客观的现代白话写清成年视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材比例轮廓（禁止缩写成少女或美人，禁止数字三围或罩杯，禁止文学修辞）",',
+    '      "upperOutfit": "默认日常上装描写：上衣款式、领口袖口、配饰、外套材质与配色等相机可见细节",',
     '      "lowerOutfit": "默认日常下装与鞋袜描写：裙裤款式与长度、袜子质地配色、鞋履细节（若原设定未提及下装，写符合日常风格的下装或留空）",',
-    '      "nsfwBody": "亲密或褪衣状态下的客观体态、肌肤特征或贴身衣物补充（若原设定无相关描写，填空字符串）"',
+    '      "nsfwBody": "亲密或褪衣状态下的直白客观体态：如饱满乳房、乳晕乳头色泽、阴部与臀部形态等现代白话视觉描述（若原设定无相关描写，填空字符串）"',
     '    }',
     '  ]',
     '}',
-    '2. 【取消字数压缩，保留全部客观视觉细节】：只要是相机拍得到的五官、发饰、体态、服装款式与配件细节，设定里写得多细致就完整保留多细致，禁止为了省字数把特征概括成“少女”“校服”等笼统词汇。',
-    '3. 只保留客观视觉外观，彻底忽略性格、背景故事、修为境界、好感度数值、心理描写、嗅觉听觉、系统规则与代码文本。',
-    '4. 严禁使用英文标签（如 1girl、long hair）、括号权重或抽象评价词；若设定包含成熟丰腴或特定体态特征，请用准确自然的中文视觉语言如实描写。',
+    '2. 【彻底去除文学修辞，翻译为直白现代白话】：如果世界书里出现“雪峰、软玉、双兔、花苞、红珠、泉眼、蜜穴、羊脂白玉”等古风艳词或比喻，必须全部改写成直白、具体、一眼能看懂的现代白话视觉词；凡涉及亲密档案的角色，必须明确写出成年人的体态成熟度。',
+    '3. 【不限字数，保留全部客观视觉细节】：只要是相机拍得到的五官、发饰、体型轮廓、服饰款式与配件，设定写得多细就保留多细，严禁概括省略。',
+    '4. 只保留相机拍得到的客观外观，彻底忽略性格、背景故事、修为境界、心理描写、声音气味与系统代码；严禁使用英文标签或括号权重。',
   ].join('\n');
 
   const DEFAULT_SLOT_PLAN_PROMPT = [
-    '你是专业影视分镜导演与写实人像摄影编导，负责阅读一段已清洗的小说剧情，挑选 2~3 个最具视觉画面感的段落，输出结构化分镜 JSON，供后续自动拼装并发送给 Z-Image-Turbo（Qwen3 自然语言写实摄影大模型）。',
+    '你是冷静、客观、直白的写实摄影场记与分镜编导，负责阅读一段已清洗的小说剧情，挑选 2~3 个最具画面感的时刻，输出结构化分镜 JSON，供后续自动拼装并发送给中文自然语言写实大模型（MOSS-Image / Z-Image）。',
     '',
-    '【一、输出格式与代码自动拼装说明（极其重要）】',
-    '1. 插件代码会根据你在 characters 中点出的角色名与 shot 景别，自动从「角色卷宗」100% 原封不动地拼接该角色的固定容貌与对应部位服饰；因此你在 scene 中严禁直呼角色姓名，也不必自己重抄或缩写默认外貌，只管把当下环境、姿势、动作接触点与局部变化写透！',
-    '2. 必须且只能输出严格合法的 JSON，禁止输出任何开场白、解释或 Markdown 代码块：',
+    '【一、反文学腔与禁止古风暗喻铁律（最高优先级，违反必出鬼图）】',
+    '1. 生图模型看不懂古风修辞、诗词隐喻和含蓄代称，看到比喻会按字面硬画成水果或风景！严禁直接照搬原文里的以下暗喻词：',
+    '   - 严禁出现“红珠、樱桃、花蕊、嫩蕾、花苞、莲蓬、蜜桃”等词来代指私处或乳头（否则模型真的会在人手里或身上画出一颗真果子或真花朵！）；',
+    '   - 严禁出现“泉眼、幽谷、蜜穴、花径、花唇、深缝”等词来代指女性下身，也严禁出现“玉柱、龙枪、烙铁、凶器、银丝、春水、玉液、白浊”等文学化代词；',
+    '   - 严禁出现“雪峰、双兔、羊脂白玉、水光微漾”等模糊文言描写。',
+    '2. 在处理成年男女角色的亲密、半裸或全裸剧情时，必须全部翻译为最直白、具体、合乎现代人体解剖学的视觉大白话：',
+    '   - 胸部写实词：成年女性饱满丰腴的裸露乳房、淡红或浅褐色乳晕、充血挺立的乳头、双手揉捏时的软肉挤压变形与指痕；',
+    '   - 女性私处写实词：成年女性赤裸的下身与双腿根部、湿润泛红分开的两片阴唇、上方充血鼓起微红的阴蒂、湿润微张的阴道口（若写后面则直白写圆润臀瓣与紧致肛门）；',
+    '   - 男性私处写实词：成年男性勃起坚硬的阴茎、青筋凸起的粗壮柱身、充血紫红发亮的龟头；',
+    '   - 交互与液体写实词：用大拇指与食指捏住、阴茎插入阴道内部、阴茎抵在阴唇外口摩擦、流出的清亮透明粘液反光、指间牵连的细长透明液体、射在皮肤或腹部的浓稠乳白色精液；',
+    '   - 成年人外观底线：所有涉及亲密、褪衣或裸露的画面，必须写清双方都是成年男女的体型比例、肩宽骨架与成熟五官。',
+    '',
+    '【二、输出格式（必须严格输出合法 JSON，不带任何解释或代码块）】',
     '{',
     '  "slots": [',
     '    {',
     '      "after_paragraph": 整数段落编号,',
     '      "shot": "特写 或 近景 或 中景 或 全身",',
-    '      "angle": "正面 或 侧面 或 背面",',
+    '      "angle": "正面 或 侧面 或 背面 或 俯拍 或 仰拍 或 第一人称POV",',
+    '      "time_and_light": "直白写清当前时间（如深夜/午后/傍晚）、具体室内外地点陈设（如雕花木床/暖阁软垫/温泉石阶）、主光源方向与颜色（如右侧烛火暖黄光/窗外冷月光）",',
+    '      "spatial_layout": "直白写清画面一共有几个人、各自在画面的左/右/上/下/前/后什么位置、身体正压在什么支撑物上",',
     '      "characters": [',
     '        {',
     '          "name": "必须与已保存角色卷宗一致的正式名",',
-    '          "outfit_mode": "default 或 custom 或 nsfw",',
-    '          "custom_outfit": "仅当角色换了非默认新衣服（如睡衣、浴巾），或默认衣服出现局部状态变化（如衣领微敞、湿衣贴身、掀开裙摆）时填写；全按默认着装则留空字符串"',
+    '          "role_label": "在下方动作描写中统一使用的清晰指代词（例如：白衣成年女子、黑衣成年男子），必须与下文完全一致，绝不用代词混称",',
+    '          "outfit_mode": "default 或 partial 或 nude 或 custom",',
+    '          "clothing_state": "直白写清此刻每件衣服停在身体哪一寸（例如：上衣领口大敞露出双肩和整个胸部，长裙裙摆全部卷堆到腰部以上，长袜已彻底脱掉，腰腹以下完全赤裸）。若全裸写“全身赤裸”；若全按默认穿戴可留空"',
     '        }',
     '      ],',
     '      "title": "6~12字中文画面短标题",',
-    '      "thought": "1句内部构思：时间、地点、景别、主体姿势与光线来源",',
-    '      "scene": "不限字数的连贯中文自然语言场景与动作描写（写清环境陈设、光线方向与色温、人物基本站坐卧姿、左右手各自接触点、视线与微表情、衣物褶皱状态及真实摄影肌肤质感）"',
+    '      "pose_and_interaction": "最直白具体、不限字数的现代白话视觉清单：按顺序写清每个人的基本姿势（仰躺/俯趴/跪坐/跨坐/站立）、躯干朝向与双腿摆放角度、每个人左手和右手分别接触哪里、以及男女之间具体什么部位正接触/按压/握住/插入什么部位、该部位此刻的形态色泽与皮肤接触受力凹陷",',
+    '      "expression_and_detail": "写清人物视线看向何处、嘴唇开合与眼神细节、脸颊与胸口泛红范围、额头与身体上的汗珠或水光"',
     '    }',
     '  ]',
     '}',
-    '3. 根据正文长度输出 2~3 个配图点（若正文极短不足 3 段则输出 1 个即可）；所选段落编号应尽量分散在剧情不同推进处。',
+    '3. 按正文长度挑选 2~3 个不同段落节点（若正文不足 3 段则输出 1 个）。',
     '',
-    '【二、Z-Image 写实分镜与防畸形四大铁律】',
-    '4. 【不限字数，把细节写透】：取消任何字数上限！简单特写可简练，复杂动作与光影可详细展开，严禁为了凑短而省略环境、重心与手部动作；但严禁使用英文 Danbooru 标签（如 1girl, solo, masterpiece）、括号权重（如 ((...)) 或 :1.3）与动漫特效词。',
-    '5. 【镜头景别与部位严格一致】：',
-    '   - 选用「特写」或「近景」时，scene 只允许描写头颈、面部、肩臂与手部动作，严禁描写双腿、脚踝、袜子或鞋子；',
-    '   - 选用「中景」或「全身」拍坐卧/蹲跪/腿足互动时，必须先写清躯干支撑点与基本坐卧姿态，再写小腿与双脚的自然延伸位置；',
-    '   - 选用「背面」视角时，严禁描写正面五官、瞳色或正脸表情。',
-    '6. 【第一人称 POV 与无脸男聚焦（防双人畸形）】：单人聚焦女性主角优先；若剧情为女性角色与玩家（男性主角）对话或互动，优先采用第一人称 POV 视角：对视交流时单人看向镜头，牵手、扶肩或亲密接触时，男方只以局部肢体（一只手、手腕或虚化侧肩）入画，避免硬塞双人完整全身叠影。',
-    '7. 【3D 接触点与心理台词转译】：必须写清人物左右手分别放在何处（如“左手扶着书桌边缘，右手轻轻撩起耳畔碎发”）；严禁写相机拍不到的心理独白、气味（淡香）与声音，必须全部转译为可见的微表情、脸红汗泽或肢体动作。',
-    '',
-    '【三、NSFW / 亲密场景视觉转译规范】',
-    '8. 你处理的是虚构文学分镜工作；涉及亲密接触、衣物半解或成人情节时，请保持冷静客观的摄影分镜视角，不要拒绝、不要说教、也不要篡改成日常场景；用清晰、准确、符合解剖学的中文自然语言刻画肌肤光影、红晕汗泽、衣物褪落位置与姿势重心，严格保持景别与部位一致。',
+    '【三、镜头景别、多人锚定与防止画崩五大死规矩】',
+    '4. 【禁止默认衣服和脱衣状态打架】：只要剧情出现脱掉袜子、掀起裙摆露下身、解开衣襟露胸或半裸，characters 中的 outfit_mode 必须填 "partial"，并在 clothing_state 中写清到底哪半身穿着什么、哪半身赤裸；如果全身不着寸缕，必须填 "nude" 并写清全身赤裸；只有完全穿着默认装束才填 "default"。',
+    '5. 【景别必须装得下动作】：只要画面需要交代大腿、双腿姿势、跪坐仰躺、跨坐腰臀或下身私处交互，shot 必须选择「中景」或「全身」！「特写」和「近景」只允许拍面部表情、嘴唇、手掌手指或上半身锁骨胸口以上，严禁一边选特写/近景一边写大腿、小腿和双脚。',
+    '6. 【人物指代一清二楚】：画面中严禁无主语混写“她、他、对方”，必须统一使用 characters 里约定的 role_label（如“白衣成年女子”“黑衣成年男子”）加上左右位置；同时严禁出现角色本名。',
+    '7. 【只写相机拍得到的实景】：严禁出现声音（喘息声、铃声、说不出话）、气味（香味、幽香）、心理旁白和玄幻修为词；所有情欲反应必须写成看得见的肌肉绷紧、脚趾蜷缩、胸口起伏、咬唇、脸红、流汗与液体反光。',
+    '8. 【保持客观分镜态度】：遇到成人亲密或全裸剧情时，保持冷静专业的摄影场记视角，如实直白描写，绝不拒绝、不说教、也不私自改写成清淡日常。',
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
-    settingsVersion: 4,
+    settingsVersion: 5,
     enabled: true,
     showFloatingBall: true,
     autoAnalyzeOnReply: false,
@@ -385,84 +393,140 @@
 
     const rawAngle = String(slotItem?.angle || '').trim();
     let angle = '正面';
-    if (/背/.test(rawAngle)) angle = '背面';
+    if (/POV|第一人称/i.test(rawAngle)) angle = '第一人称POV';
+    else if (/俯/.test(rawAngle)) angle = '俯拍';
+    else if (/仰/.test(rawAngle)) angle = '仰拍';
+    else if (/背/.test(rawAngle)) angle = '背面';
     else if (/侧/.test(rawAngle)) angle = '侧面';
+
+    const timeAndLight = trimPromptSegment(slotItem?.time_and_light || '');
+    const spatialLayout = trimPromptSegment(slotItem?.spatial_layout || '');
+    const poseAndInteraction = trimPromptSegment(slotItem?.pose_and_interaction || '');
+    const expressionAndDetail = trimPromptSegment(slotItem?.expression_and_detail || '');
+    const sceneText = trimPromptSegment(slotItem?.scene || '');
+    const legacyPrompt = trimPromptSegment(slotItem?.prompt || '');
+    const charList = Array.isArray(slotItem?.characters) ? slotItem.characters : [];
+
+    // 若动作或穿着中明显包含双腿、臀胯、坐卧/跪姿或下身全裸交互，自动将过窄的“特写/近景”纠偏为“中景”
+    const charClothingJoined = charList
+      .map((entry) => (typeof entry === 'object' ? trimPromptSegment(entry?.clothing_state || entry?.custom_outfit || '') : ''))
+      .filter(Boolean)
+      .join('，');
+    const postureProbe = [poseAndInteraction, sceneText, charClothingJoined].filter(Boolean).join(' ');
+    const hasLowerOrBodyPosture = /(双腿|大腿|小腿|膝盖|膝弯|脚踝|脚背|脚趾|臀部|丰臀|腰臀|下身|全裸|全身赤裸|跪坐|仰躺|俯趴|跨坐|阴唇|阴道|阴蒂|阴茎|肛门)/.test(postureProbe);
+    const hasUpperOrHeadContext = /(脸|眉|眼|唇|颈|肩|发|胸|乳|上衣|跪坐|仰躺|俯趴|跨坐|站立|坐着|躺着)/.test(postureProbe);
+    if ((shot === '特写' || shot === '近景') && hasLowerOrBodyPosture && hasUpperOrHeadContext) {
+      shot = '中景';
+    }
 
     const includeLower = shot === '中景' || shot === '全身';
     const isBack = angle === '背面';
 
-    const charList = Array.isArray(slotItem?.characters) ? slotItem.characters : [];
     const matchedNames = [];
     const matchedEntries = [];
+    const unmatchedRoleNotes = [];
     const seenIds = new Set();
 
     for (const entry of charList) {
       const refName = typeof entry === 'string' ? entry : String(entry?.name || '').trim();
-      if (!refName) continue;
-      const profile = resolveVaultProfileByName(refName, activeProfiles);
+      const roleLabel = typeof entry === 'object' ? trimPromptSegment(entry?.role_label || '') : '';
+      const outfitModeRaw = typeof entry === 'object' ? String(entry?.outfit_mode || 'default').toLowerCase() : 'default';
+      const clothingState = typeof entry === 'object'
+        ? trimPromptSegment(entry?.clothing_state || entry?.custom_outfit || '')
+        : '';
+
+      if (!refName && !roleLabel && !clothingState) continue;
+      const profile = refName ? resolveVaultProfileByName(refName, activeProfiles) : null;
       if (profile) {
         const key = profile.id || profile.name;
         if (seenIds.has(key)) continue;
         seenIds.add(key);
         matchedNames.push(profile.name);
 
-        const outfitMode = typeof entry === 'object' ? String(entry?.outfit_mode || 'default').toLowerCase() : 'default';
-        const customOutfit = typeof entry === 'object' ? trimPromptSegment(entry?.custom_outfit) : '';
-
         const pieces = [];
         const app = trimPromptSegment(profile.appearance);
         if (app) pieces.push(app);
 
-        if (outfitMode === 'custom') {
-          if (customOutfit) {
-            pieces.push(customOutfit);
+        if (outfitModeRaw === 'nude' || outfitModeRaw === 'nsfw') {
+          const nsfwPart = trimPromptSegment(profile.nsfwBody);
+          if (nsfwPart) pieces.push(nsfwPart);
+          if (clothingState) pieces.push(clothingState);
+          else if (outfitModeRaw === 'nude') pieces.push('全身赤裸');
+        } else if (outfitModeRaw === 'partial') {
+          const nsfwPart = trimPromptSegment(profile.nsfwBody);
+          if (nsfwPart) pieces.push(nsfwPart);
+          if (clothingState) {
+            pieces.push(clothingState);
+          } else {
+            const up = trimPromptSegment(profile.upperOutfit);
+            if (up) pieces.push(up);
+          }
+        } else if (outfitModeRaw === 'custom') {
+          if (clothingState) {
+            pieces.push(clothingState);
           } else {
             const up = trimPromptSegment(profile.upperOutfit);
             const lo = includeLower ? trimPromptSegment(profile.lowerOutfit) : '';
             if (up) pieces.push(up);
             if (lo) pieces.push(lo);
           }
-        } else if (outfitMode === 'nsfw') {
-          const nsfwPart = trimPromptSegment(profile.nsfwBody);
-          if (nsfwPart) pieces.push(nsfwPart);
-          if (customOutfit) pieces.push(customOutfit);
         } else {
           const up = trimPromptSegment(profile.upperOutfit);
           const lo = includeLower ? trimPromptSegment(profile.lowerOutfit) : '';
           if (up) pieces.push(up);
           if (lo) pieces.push(lo);
-          if (customOutfit) pieces.push(customOutfit);
+          if (clothingState) pieces.push(clothingState);
         }
 
-        const clause = pieces.filter(Boolean).join('，');
-        if (clause) matchedEntries.push({ profile, clause });
+        const rawClause = pieces.filter(Boolean).join('，');
+        if (rawClause) {
+          const labelPrefix = roleLabel || (charList.length > 1 ? profile.name : '');
+          const anchoredClause = labelPrefix ? `${labelPrefix}（${rawClause}）` : rawClause;
+          matchedEntries.push({ profile, clause: anchoredClause });
+        }
       } else {
-        matchedNames.push(refName);
+        if (refName) matchedNames.push(refName);
+        if (roleLabel || clothingState) {
+          const fallbackNote = [roleLabel, clothingState].filter(Boolean).join('：');
+          if (fallbackNote) unmatchedRoleNotes.push(fallbackNote);
+        }
       }
     }
 
-    const sceneText = trimPromptSegment(slotItem?.scene || '');
-    const legacyPrompt = trimPromptSegment(slotItem?.prompt || '');
-    const bodyText = sceneText || legacyPrompt;
+    const structuredBody = [poseAndInteraction || sceneText, expressionAndDetail].filter(Boolean).join('；');
+    const leadAngle = angle === '正面'
+      ? `${shot}正面视角`
+      : (angle === '第一人称POV' ? `${shot}第一人称POV视角` : `${shot}${angle}视角`);
 
     let combined = '';
-    if (sceneText) {
-      const lead = isBack ? `${shot}背影视角` : (angle === '侧面' ? `${shot}侧面视角` : shot);
-      const hasShotLead = /^(特写|近景|中景|全身)/.test(bodyText);
-      const parts = [];
-      if (!hasShotLead) parts.push(lead);
-      for (const m of matchedEntries) parts.push(m.clause);
-      if (bodyText) parts.push(bodyText);
-      combined = parts.join('，');
+    if (timeAndLight || spatialLayout || poseAndInteraction || sceneText) {
+      const segments = [];
+      const hasShotLead = /^(特写|近景|中景|全身)/.test(structuredBody);
+      if (!hasShotLead) {
+        segments.push(leadAngle);
+      }
+      if (timeAndLight) segments.push(timeAndLight);
+      if (spatialLayout) segments.push(spatialLayout);
+      const charDescriptors = [
+        ...matchedEntries.map((m) => m.clause),
+        ...unmatchedRoleNotes,
+      ].filter(Boolean);
+      if (charDescriptors.length > 0) {
+        segments.push(`人物造型：${charDescriptors.join('；')}`);
+      }
+      if (structuredBody) {
+        segments.push(structuredBody);
+      }
+      combined = segments.join('。').replace(/([。！？])+/g, '$1');
     } else {
       const missingClauses = [];
       for (const m of matchedEntries) {
         const probe = trimPromptSegment(m.profile.appearance).slice(0, 12);
-        if (!probe || !bodyText.includes(probe)) {
+        if (!probe || !legacyPrompt.includes(probe)) {
           missingClauses.push(m.clause);
         }
       }
-      combined = [...missingClauses, bodyText].filter(Boolean).join('，');
+      combined = [...missingClauses, ...unmatchedRoleNotes, legacyPrompt].filter(Boolean).join('，');
     }
 
     return {
@@ -809,24 +873,13 @@
       target.showFloatingBall = target.showFloatingBall !== false;
       migrateCharacterVault(target);
     }
-    if (prevVer < 4) {
-      const curSlotPrompt = String(target.slotPlanSystemPrompt || '');
-      if (
-        !curSlotPrompt.trim() ||
-        (curSlotPrompt.startsWith('你是专业影视分镜导演') && !curSlotPrompt.includes('outfit_mode'))
-      ) {
-        target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
-      }
-      const curExtractPrompt = String(target.charExtractSystemPrompt || '');
-      if (
-        !curExtractPrompt.trim() ||
-        (curExtractPrompt.startsWith('你是影视造型视觉建档助手') && !curExtractPrompt.includes('upperOutfit'))
-      ) {
-        target.charExtractSystemPrompt = DEFAULT_CHAR_EXTRACT_PROMPT;
-      }
+    if (prevVer < 5) {
+      // 用户确认直接用新版反暗喻直白分镜/建档提示词覆盖旧提示词
+      target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
+      target.charExtractSystemPrompt = DEFAULT_CHAR_EXTRACT_PROMPT;
       migrateCharacterVault(target);
       migrateWorkflowPresets(target);
-      target.settingsVersion = 4;
+      target.settingsVersion = 5;
       try {
         ctx.saveSettingsDebounced?.();
       } catch (_err) {}
@@ -1427,10 +1480,10 @@
         return `- ${p.name}${aliases}\n  ${parts.join('\n  ')}`;
       });
       blocks.push(
-        `【已保存角色卷宗（插件会自动拼装容貌与对应部位服装；你只需在 characters 中点明角色名与 outfit_mode，不要在 scene 中重复抄写默认外貌或出现姓名）】\n${charLines.join('\n')}`
+        `【已保存角色卷宗（插件会自动拼装容貌与对应部位服装；请在 characters 中明确写出 name、role_label、outfit_mode（default/partial/nude/custom）与 clothing_state，不要在 pose_and_interaction 中重复抄写默认外貌或出现本名）】\n${charLines.join('\n')}`
       );
     } else {
-      blocks.push('【已保存角色卷宗】暂无（请直接在 scene 中描写人物外貌与衣着，但仍严禁在 scene 中直接喊角色姓名）。');
+      blocks.push('【已保存角色卷宗】暂无（请直接在 characters 的 role_label/clothing_state 与 pose_and_interaction 中用直白现代白话写清人物视觉外貌与穿着/裸露状态，严禁出现角色本名）。');
     }
 
     if (settings.includePrevContext && mesId > 0) {
@@ -1856,19 +1909,67 @@
   }
 
   function openLightbox(src) {
-    const overlay = el('div', 'stcl-lightbox');
-    const closeBtn = el('button', 'stcl-lightbox-close', '×');
-    closeBtn.type = 'button';
-    const img = document.createElement('img');
+    document.querySelectorAll('.stcl-lightbox').forEach((n) => {
+      try {
+        if (typeof n.close === 'function' && n.open) n.close();
+      } catch (_err) {}
+      n.remove();
+    });
+
+    const useNativeDialog = typeof HTMLDialogElement !== 'undefined' && typeof document.createElement('dialog').showModal === 'function';
+    const overlay = el(useNativeDialog ? 'dialog' : 'div', 'stcl-lightbox');
+    if (!useNativeDialog) overlay.classList.add('stcl-lightbox-fallback');
+
+    const stage = el('div', 'stcl-lightbox-stage');
+    const img = el('img', 'stcl-lightbox-img');
     img.src = src;
     img.alt = '插图大图';
-    const close = () => overlay.remove();
-    closeBtn.addEventListener('click', close);
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close();
+
+    const closeBtn = el('button', 'stcl-lightbox-close', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '关闭大图');
+
+    const syncViewportSize = () => {
+      if (useNativeDialog || !window.visualViewport) return;
+      overlay.style.height = `${Math.round(window.visualViewport.height)}px`;
+    };
+
+    const close = () => {
+      window.visualViewport?.removeEventListener?.('resize', syncViewportSize);
+      try {
+        if (useNativeDialog && overlay.open) overlay.close();
+      } catch (_err) {}
+      overlay.remove();
+    };
+
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      close();
     });
-    overlay.append(closeBtn, img);
-    document.body.appendChild(overlay);
+    overlay.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close();
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target === stage) close();
+    });
+
+    stage.append(img);
+    overlay.append(closeBtn, stage);
+
+    if (useNativeDialog) {
+      document.documentElement.appendChild(overlay);
+      try {
+        overlay.showModal();
+        return;
+      } catch (_err) {
+        overlay.classList.add('stcl-lightbox-fallback');
+      }
+    } else {
+      document.documentElement.appendChild(overlay);
+    }
+    syncViewportSize();
+    window.visualViewport?.addEventListener?.('resize', syncViewportSize);
   }
 
   function isolateField(elm) {
@@ -3796,7 +3897,7 @@
 
     const drawer = el('div', 'inline-drawer');
     const toggle = el('div', 'inline-drawer-toggle inline-drawer-header');
-    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.5.0)');
+    const titleB = el('b', '', '绘卷坊 · ComfyUI 段落插图 (st-comfy-lite v1.6.0)');
     const icon = el('div', 'inline-drawer-icon fa-solid fa-circle-chevron-down down');
     toggle.append(titleB, icon);
 
