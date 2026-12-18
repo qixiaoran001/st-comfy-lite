@@ -1,4 +1,4 @@
-/* st-comfy-lite v1.6.0 · 绘卷坊 · 水墨宣纸与朱砂印章工坊样式
+/* st-comfy-lite v1.7.0 · 绘卷坊 · 水墨宣纸与朱砂印章工坊样式
  * 基于 taste-skill (achromatic-ledger) 克制排版规范，彻底隔离 SillyTavern 全局样式冲突。
  */
 
@@ -555,11 +555,186 @@
   color: var(--stcl-neg-ink);
 }
 
-/* --- 角色卷宗三行宣纸卡片 --- */
+/* --- 角色卷宗：按世界书分册收纳 + 紧凑一行开关 --- */
+.stcl-vault-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.stcl-vault-filter-row .stcl-hint {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.stcl-filter-switch {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  min-height: 28px;
+}
+
 .stcl-char-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+}
+
+.stcl-wb-group {
+  border-radius: var(--stcl-r-panel);
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+  overflow: hidden;
+}
+
+.stcl-wb-group.is-current {
+  border-left: 3px solid var(--stcl-accent);
+}
+
+.stcl-wb-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  background-color: var(--stcl-surface);
+}
+
+.stcl-wb-group.is-open > .stcl-wb-group-head {
+  background-color: #f6f4ef;
+}
+
+.stcl-wb-group-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 2px 4px;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--stcl-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.stcl-wb-group-arrow {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--stcl-muted);
+}
+
+.stcl-wb-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--stcl-font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--stcl-ink);
+}
+
+.stcl-wb-current-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--stcl-accent);
+  background-color: rgba(158, 42, 43, 0.09);
+  border: 1px solid rgba(158, 42, 43, 0.3);
+  white-space: nowrap;
+}
+
+.stcl-wb-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.stcl-wb-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--stcl-rule);
+  background-color: var(--stcl-ground);
+}
+
+.stcl-char-row-card {
+  border-radius: 6px;
+  border: 1px solid var(--stcl-border);
+  background-color: var(--stcl-surface);
+  overflow: hidden;
+}
+
+.stcl-char-row-card.is-editing {
+  border-color: var(--stcl-control);
+}
+
+.stcl-char-compact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 46px;
+}
+
+.stcl-char-compact .stcl-switch {
+  flex: 0 0 auto;
+}
+
+.stcl-char-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.stcl-char-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--stcl-ink);
+}
+
+.stcl-char-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--stcl-muted);
+}
+
+.stcl-char-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--stcl-rule);
+  background-color: var(--stcl-surface);
+}
+
+.stcl-wb-assign-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .stcl-char-vault-item {

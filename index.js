@@ -9,6 +9,11 @@
   const IDB_NAME = 'st_comfy_lite_media_v1';
   const IDB_STORE = 'images';
   const MAX_CLEAN_LEN_FOR_SLOT_LLM = 12000;
+  const UNGROUPED_WORLDBOOK_LABEL = '未分类 / 历史卷宗';
+
+  function normalizeWorldbookName(raw) {
+    return String(raw || '').replace(/\s+/g, ' ').trim();
+  }
 
   const DEFAULT_CHAR_EXTRACT_PROMPT = [
     '你是影视造型视觉建档助手。请阅读用户提供的世界书角色设定，为每个被选中的角色提炼一份供中文自然语言写实生图大模型（MOSS-Image / Z-Image 等）使用的分部位视觉档案。',
@@ -170,6 +175,8 @@
       .replace(/<%[\s\S]*?%>/g, '')
       .replace(/\{\{[\s\S]*?\}\}/g, '')
       .replace(/\[HX\|[^\]]*\]/gi, '')
+      .replace(/\[心声[|｜][^\]\r\n]*\]/gi, '')
+      .replace(/\[心声[|｜][^\]\r\n]*$/gim, '')
       .replace(/（\[[^\]]+\]\[[^\]]+\]）/g, '');
 
     // 5. 应用用户自定义正则
@@ -643,12 +650,13 @@
     }
 
     const byId = new Map();
-    const byName = new Map();
+    const byBookAndName = new Map();
     const cleanedVault = [];
 
     const upsertVaultItem = (item) => {
       if (!item || typeof item !== 'object') return null;
       const name = String(item.name || '').trim();
+      const worldbook = normalizeWorldbookName(item.worldbook);
       const appearance = String(item.appearance || '').trim();
       const upperOutfit = String(item.upperOutfit || '').trim();
       const lowerOutfit = String(item.lowerOutfit || '').trim();
@@ -659,9 +667,14 @@
         id = `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       }
       const nameKey = name.toLowerCase();
+      const compositeKey = nameKey ? `${worldbook.toLowerCase()}::${nameKey}` : '';
 
-      const existing = byId.get(id) || (nameKey ? byName.get(nameKey) : null);
+      const existing = byId.get(id) || (compositeKey ? byBookAndName.get(compositeKey) : null);
       if (existing) {
+        if (!existing.worldbook && worldbook) {
+          existing.worldbook = worldbook;
+          if (nameKey) byBookAndName.set(compositeKey, existing);
+        }
         existing.aliases = Array.from(new Set([...(existing.aliases || []), ...aliases]));
         if (appearance && (!existing.appearance || appearance.length > existing.appearance.length)) {
           existing.appearance = appearance;
@@ -681,6 +694,7 @@
       const normalized = {
         id,
         name: name || '未命名角色',
+        worldbook,
         aliases,
         appearance,
         upperOutfit,
@@ -690,7 +704,7 @@
       };
       cleanedVault.push(normalized);
       byId.set(id, normalized);
-      if (nameKey) byName.set(nameKey, normalized);
+      if (compositeKey) byBookAndName.set(compositeKey, normalized);
       return normalized;
     };
 
@@ -720,6 +734,64 @@
       vaultCount: cleanedVault.length,
       cardKeys: Object.keys(settings.cardCharacterIds).length,
     };
+  }
+
+  function groupVaultByWorldbook(vault, options = {}) {
+    const list = Array.isArray(vault) ? vault : [];
+    const enabledSet = options.enabledIds instanceof Set
+      ? options.enabledIds
+      : new Set(Array.isArray(options.enabledIds) ? options.enabledIds : []);
+    const onlyEnabled = Boolean(options.onlyEnabled);
+    const preferredOrder = [];
+    const seenPref = new Set();
+    if (Array.isArray(options.preferredBooks)) {
+      for (const raw of options.preferredBooks) {
+        const clean = normalizeWorldbookName(raw).toLowerCase();
+        if (clean && !seenPref.has(clean)) {
+          seenPref.add(clean);
+          preferredOrder.push(clean);
+        }
+      }
+    }
+
+    const buckets = new Map();
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const isEnabled = enabledSet.has(item.id);
+      if (onlyEnabled && !isEnabled) continue;
+
+      const key = normalizeWorldbookName(item.worldbook);
+      const bucketId = key.toLowerCase();
+      if (!buckets.has(bucketId)) {
+        const prefIdx = key ? preferredOrder.indexOf(bucketId) : -1;
+        buckets.set(bucketId, {
+          key,
+          label: key || UNGROUPED_WORLDBOOK_LABEL,
+          isUngrouped: !key,
+          isCurrentCard: key !== '' && prefIdx !== -1,
+          prefIdx,
+          items: [],
+          totalCount: 0,
+          enabledCount: 0,
+        });
+      }
+      const bucket = buckets.get(bucketId);
+      bucket.items.push(item);
+      bucket.totalCount += 1;
+      if (isEnabled) bucket.enabledCount += 1;
+    }
+
+    return Array.from(buckets.values()).sort((a, b) => {
+      if (a.isCurrentCard !== b.isCurrentCard) return a.isCurrentCard ? -1 : 1;
+      if (a.isCurrentCard && b.isCurrentCard && a.prefIdx !== b.prefIdx) {
+        return a.prefIdx - b.prefIdx;
+      }
+      if (a.isUngrouped !== b.isUngrouped) return a.isUngrouped ? 1 : -1;
+      const aHasOn = a.enabledCount > 0;
+      const bHasOn = b.enabledCount > 0;
+      if (aHasOn !== bHasOn) return aHasOn ? -1 : 1;
+      return a.label.localeCompare(b.label, 'zh-CN');
+    });
   }
 
   function migrateWorkflowPresets(settings) {
@@ -798,6 +870,9 @@
       normalizeExtractedCharacters,
       selectRelevantProfiles,
       migrateCharacterVault,
+      groupVaultByWorldbook,
+      UNGROUPED_WORLDBOOK_LABEL,
+      normalizeWorldbookName,
       migrateWorkflowPresets,
       composeFinalComfyPrompt,
       assembleSlotPrompt,
@@ -921,6 +996,30 @@
     return String(char.avatar || char.name || ctx.characterId);
   }
 
+  function getCurrentCardWorldbookContext() {
+    const ctx = getCtx();
+    const char = (ctx.characters && ctx.characterId !== undefined) ? ctx.characters[ctx.characterId] : null;
+    const cardName = normalizeWorldbookName(char?.name || '');
+    const embeddedBookName = normalizeWorldbookName(char?.data?.character_book?.name || char?.character_book?.name || '');
+    const boundWorld = normalizeWorldbookName(char?.data?.extensions?.world || '');
+    const preferredBooks = [];
+    const seen = new Set();
+    for (const n of [boundWorld, embeddedBookName, cardName]) {
+      const k = n.toLowerCase();
+      if (n && !seen.has(k)) {
+        seen.add(k);
+        preferredBooks.push(n);
+      }
+    }
+    return {
+      cardName,
+      embeddedBookName,
+      boundWorld,
+      preferredBooks,
+      defaultWorldbook: boundWorld || embeddedBookName || cardName || '',
+    };
+  }
+
   function getCardEnabledIds(cardKey = getActiveCharKey()) {
     const settings = getSettings();
     const list = settings.cardCharacterIds?.[cardKey];
@@ -939,6 +1038,22 @@
     saveSettings();
   }
 
+  function setCharsEnabledForCard(charIds, enabled, cardKey = getActiveCharKey()) {
+    if (!Array.isArray(charIds) || charIds.length === 0) return;
+    const settings = getSettings();
+    if (!settings.cardCharacterIds || typeof settings.cardCharacterIds !== 'object') {
+      settings.cardCharacterIds = {};
+    }
+    const cur = new Set(getCardEnabledIds(cardKey));
+    for (const id of charIds) {
+      if (!id) continue;
+      if (enabled) cur.add(id);
+      else cur.delete(id);
+    }
+    settings.cardCharacterIds[cardKey] = Array.from(cur);
+    saveSettings();
+  }
+
   function getActiveProfiles() {
     const settings = getSettings();
     const enabledIds = new Set(getCardEnabledIds());
@@ -950,6 +1065,8 @@
     const settings = getSettings();
     const id = String(patch.id || '').trim() || `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const name = String(patch.name || '').trim() || '未命名角色';
+    const hasWorldbookPatch = patch.worldbook !== undefined;
+    const worldbook = normalizeWorldbookName(patch.worldbook);
     const aliases = normalizeVaultAliases(patch.aliases);
     const appearance = String(patch.appearance || '').trim();
     const upperOutfit = String(patch.upperOutfit || '').trim();
@@ -959,6 +1076,7 @@
 
     if (existing) {
       existing.name = name;
+      if (hasWorldbookPatch) existing.worldbook = worldbook;
       existing.aliases = aliases;
       existing.appearance = appearance;
       existing.upperOutfit = upperOutfit;
@@ -969,6 +1087,7 @@
       settings.characterVault.unshift({
         id,
         name,
+        worldbook,
         aliases,
         appearance,
         upperOutfit,
@@ -2057,7 +2176,7 @@
   function findNarrativeParagraphs(mesTextEl) {
     const candidates = Array.from(mesTextEl.querySelectorAll('p'));
     return candidates.filter((p) => {
-      if (p.closest('.stcl-slot, [data-qfp-hud], .qfp-hud-root, pre, code, style, script, iframe')) {
+      if (p.closest('.stcl-slot, [data-qfp-hud], .qfp-hud-root, .qfp-thought, .qfp-thought-streaming, [data-qfp-thought], pre, code, style, script, iframe')) {
         return false;
       }
       return p.textContent.trim().length > 0;
@@ -2418,9 +2537,11 @@
     if (embedded && embedded.entries) {
       const entriesArr = Array.isArray(embedded.entries) ? embedded.entries : Object.values(embedded.entries);
       if (entriesArr.length > 0) {
+        const groupName = normalizeWorldbookName(embedded.name || char?.name || '') || '内置世界书';
         sources.push({
           id: '__embedded__',
-          label: `当前角色内置世界书（${entriesArr.length} 条）`,
+          groupName,
+          label: `当前角色内置世界书：${groupName}（${entriesArr.length} 条）`,
           entries: entriesArr,
         });
       }
@@ -2434,6 +2555,7 @@
         const arr = Array.isArray(loaded.entries) ? loaded.entries : Object.values(loaded.entries);
         sources.push({
           id: `world:${boundWorld}`,
+          groupName: normalizeWorldbookName(boundWorld),
           label: `角色绑定世界书：${boundWorld}（${arr.length} 条）`,
           entries: arr,
         });
@@ -2446,10 +2568,20 @@
     if (Array.isArray(window.world_names)) window.world_names.forEach((n) => candidateNames.add(n));
     for (const wName of candidateNames) {
       if (!wName || wName === boundWorld) continue;
-      sources.push({ id: `lazy:${wName}`, label: `世界书：${wName}（点击加载）`, worldName: wName, entries: null });
+      sources.push({
+        id: `lazy:${wName}`,
+        groupName: normalizeWorldbookName(wName),
+        label: `世界书：${wName}（点击加载）`,
+        worldName: wName,
+        entries: null,
+      });
     }
 
     return sources;
+  }
+
+  function getSourceWorldbookName(src) {
+    return normalizeWorldbookName(src?.groupName || src?.worldName || '');
   }
 
   // =========================================================================
@@ -2630,162 +2762,398 @@
     document.body.appendChild(fab);
   }
 
-  function renderVaultList(container, summaryBadge) {
+  function collectKnownWorldbooks(vault, wbCtx) {
+    const out = [];
+    const seen = new Set();
+    const pushName = (raw) => {
+      const clean = normalizeWorldbookName(raw);
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    };
+    const ctx = getCtx();
+    if (Array.isArray(wbCtx?.preferredBooks)) wbCtx.preferredBooks.forEach(pushName);
+    if (Array.isArray(vault)) vault.forEach((item) => pushName(item?.worldbook));
+    if (Array.isArray(ctx.worldNames)) ctx.worldNames.forEach(pushName);
+    if (Array.isArray(window.world_names)) window.world_names.forEach(pushName);
+    return out;
+  }
+
+  function renderVaultList(container, summaryBadge, uiState = {}) {
     container.replaceChildren();
+    const state = uiState;
+    if (!(state.expandedBooks instanceof Set)) state.expandedBooks = new Set();
+    if (!(state.editingCharIds instanceof Set)) state.editingCharIds = new Set();
+    if (typeof state.onlyEnabled !== 'boolean') state.onlyEnabled = false;
+
     const settings = getSettings();
     const cardKey = getActiveCharKey();
+    const wbCtx = getCurrentCardWorldbookContext();
     const enabledSet = new Set(getCardEnabledIds(cardKey));
     const vault = settings.characterVault || [];
 
+    const allGroups = groupVaultByWorldbook(vault, {
+      preferredBooks: wbCtx.preferredBooks,
+      enabledIds: enabledSet,
+      onlyEnabled: false,
+    });
+    const knownWorldbooks = collectKnownWorldbooks(vault, wbCtx);
+
+    if (state.initializedForCard !== cardKey) {
+      state.initializedForCard = cardKey;
+      state.expandedBooks.clear();
+      const currentGroups = allGroups.filter((g) => g.isCurrentCard);
+      if (currentGroups.length > 0) {
+        currentGroups.forEach((g) => state.expandedBooks.add(g.key));
+      } else {
+        const firstActive = allGroups.find((g) => g.enabledCount > 0);
+        if (firstActive) state.expandedBooks.add(firstActive.key);
+        else if (allGroups[0]) state.expandedBooks.add(allGroups[0].key);
+      }
+    }
+
     const updateSummary = () => {
       if (!summaryBadge) return;
-      const activeCount = vault.filter((c) => getCardEnabledIds(cardKey).includes(c.id)).length;
-      summaryBadge.textContent = `仓库共 ${vault.length} 位 · 本卡已启用 ${activeCount} 位`;
+      const latestEnabled = new Set(getCardEnabledIds(cardKey));
+      const activeCount = vault.filter((c) => latestEnabled.has(c.id)).length;
+      summaryBadge.textContent = `共 ${vault.length} 位 · ${allGroups.length} 册 · 本卡已启 ${activeCount} 位`;
       summaryBadge.className = `stcl-badge ${activeCount > 0 ? 'ok' : 'warn'}`;
     };
     updateSummary();
 
+    const groups = state.onlyEnabled
+      ? groupVaultByWorldbook(vault, {
+          preferredBooks: wbCtx.preferredBooks,
+          enabledIds: enabledSet,
+          onlyEnabled: true,
+        })
+      : allGroups;
+
     if (vault.length === 0) {
       container.appendChild(
-        el('div', 'stcl-empty', '角色卷宗尚无记录。可点上方「新建角色」手填，或展开下方「从世界书提取角色」。')
+        el('div', 'stcl-empty', '角色卷宗尚无记录。可点上方「新建角色」手填，或展开下方「从世界书提取新角色档案」。')
+      );
+      return [];
+    }
+
+    if (groups.length === 0) {
+      container.appendChild(
+        el('div', 'stcl-empty', '当前角色卡尚未启用任何角色，可关闭「仅看本卡已启」后展开对应世界书勾选。')
       );
       return [];
     }
 
     const saveCallbacks = [];
 
-    vault.forEach((item) => {
-      const card = el('div', 'stcl-char-vault-item');
+    groups.forEach((group) => {
+      const isExpanded = state.expandedBooks.has(group.key);
+      const groupCard = el('div', `stcl-wb-group${group.isCurrentCard ? ' is-current' : ''}${isExpanded ? ' is-open' : ''}`);
 
-      // Row 1: 角色名 + 状态标签
-      const topRow = el('div', 'stcl-char-top');
-      const nameInput = isolateField(el('input', 'stcl-input'));
-      nameInput.placeholder = '角色姓名';
-      nameInput.value = item.name || '';
-      nameInput.setAttribute('aria-label', '角色姓名');
+      // 第一层：世界书分册标题栏
+      const groupHead = el('div', 'stcl-wb-group-head');
+      const toggleBtn = el('button', 'stcl-wb-group-toggle');
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
 
-      const saveState = el('span', 'stcl-pill pos', '已保存');
-      topRow.append(nameInput, saveState);
-
-      // Row 2: 别名 + 4 格分部位视觉档案
-      const fieldsWrap = el('div', 'stcl-char-fields');
-
-      const aliasField = el('div', 'stcl-field');
-      aliasField.appendChild(el('label', 'stcl-label', '识别别名（逗号隔开，如：师尊, 宫主）'));
-      const aliasInput = isolateField(el('input', 'stcl-input'));
-      aliasInput.placeholder = '用于从剧情正文自动识别人物身份';
-      aliasInput.value = Array.isArray(item.aliases) ? item.aliases.join(', ') : '';
-      aliasField.appendChild(aliasInput);
-
-      const appField = el('div', 'stcl-field');
-      appField.appendChild(el('label', 'stcl-label', '固定容貌与体态（始终带入，不限字数）'));
-      const appInput = isolateField(el('textarea', 'stcl-textarea'));
-      appInput.placeholder = '视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材轮廓等固定特征';
-      appInput.value = item.appearance || '';
-      appField.appendChild(appInput);
-
-      const outfitGrid = el('div', 'stcl-outfit-grid');
-
-      const upperField = el('div', 'stcl-field');
-      upperField.appendChild(el('label', 'stcl-label', '默认上装（近景与全身带入）'));
-      const upperInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
-      upperInput.placeholder = '上衣款式、领口袖口、领结配饰、外套配色等';
-      upperInput.value = item.upperOutfit || '';
-      upperField.appendChild(upperInput);
-
-      const lowerField = el('div', 'stcl-field');
-      lowerField.appendChild(el('label', 'stcl-label', '默认下装与鞋袜（仅中景/全身带入）'));
-      const lowerInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
-      lowerInput.placeholder = '裙裤款式长度、袜子质地配色、鞋履细节';
-      lowerInput.value = item.lowerOutfit || '';
-      lowerField.appendChild(lowerInput);
-
-      outfitGrid.append(upperField, lowerField);
-
-      const nsfwField = el('div', 'stcl-field');
-      nsfwField.appendChild(el('label', 'stcl-label', '亲密/褪衣补充（可选，亲密场景带入）'));
-      const nsfwInput = isolateField(el('input', 'stcl-input'));
-      nsfwInput.placeholder = '褪衣后的体态肌肤、内衣或贴身细节（日常可留空）';
-      nsfwInput.value = item.nsfwBody || '';
-      nsfwField.appendChild(nsfwInput);
-
-      fieldsWrap.append(aliasField, appField, outfitGrid, nsfwField);
-
-      // Row 3: 本卡启用开关 + 删除 / 保存动作
-      const footRow = el('div', 'stcl-char-foot');
-      const enableLbl = el('label', 'stcl-switch-label');
-      const enableCb = document.createElement('input');
-      enableCb.type = 'checkbox';
-      enableCb.className = 'stcl-switch';
-      enableCb.checked = enabledSet.has(item.id);
-      enableCb.addEventListener('change', () => {
-        setCharEnabledForCard(item.id, enableCb.checked, cardKey);
-        updateSummary();
-      });
-      enableLbl.append(enableCb, document.createTextNode('本卡启用'));
-
-      const actionWrap = el('div', 'stcl-char-actions');
-      const delBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除');
-      delBtn.type = 'button';
-      const saveBtn = el('button', 'stcl-btn stcl-btn-primary stcl-btn-sm', '保存');
-      saveBtn.type = 'button';
-
-      let armedDelete = false;
-      let delTimer = null;
-
-      const markDirty = () => {
-        saveState.textContent = '待保存';
-        saveState.className = 'stcl-pill warn';
+      const arrowEl = el('span', 'stcl-wb-group-arrow', isExpanded ? '▾' : '▸');
+      arrowEl.setAttribute('aria-hidden', 'true');
+      const titleEl = el('span', 'stcl-wb-group-title', group.label);
+      const countEl = el(
+        'span',
+        `stcl-pill ${group.enabledCount > 0 ? 'pos' : ''}`.trim(),
+        `已启 ${group.enabledCount}/${group.totalCount}`
+      );
+      toggleBtn.append(arrowEl, titleEl);
+      if (group.isCurrentCard) {
+        toggleBtn.appendChild(el('span', 'stcl-wb-current-tag', '当前卡'));
+      }
+      toggleBtn.appendChild(countEl);
+      const rerender = () => {
+        if (typeof state.rerender === 'function') {
+          state.rerender();
+        } else {
+          renderVaultList(container, summaryBadge, state);
+        }
       };
-      nameInput.addEventListener('input', markDirty);
-      aliasInput.addEventListener('input', markDirty);
-      appInput.addEventListener('input', markDirty);
-      upperInput.addEventListener('input', markDirty);
-      lowerInput.addEventListener('input', markDirty);
-      nsfwInput.addEventListener('input', markDirty);
 
-      const commitSave = (silentToast = false) => {
-        saveVaultCharacter({
-          id: item.id,
-          name: nameInput.value,
-          aliases: aliasInput.value,
-          appearance: appInput.value,
-          upperOutfit: upperInput.value,
-          lowerOutfit: lowerInput.value,
-          nsfwBody: nsfwInput.value,
+      toggleBtn.addEventListener('click', () => {
+        if (state.expandedBooks.has(group.key)) {
+          state.expandedBooks.delete(group.key);
+        } else {
+          state.expandedBooks.add(group.key);
+        }
+        rerender();
+      });
+
+      const groupActions = el('div', 'stcl-wb-group-actions');
+      const enableAllBtn = el('button', 'stcl-btn stcl-btn-sm', '全启本册');
+      enableAllBtn.type = 'button';
+      enableAllBtn.addEventListener('click', () => {
+        setCharsEnabledForCard(group.items.map((i) => i.id), true, cardKey);
+        rerender();
+        window.toastr?.success?.(`已在本卡启用「${group.label}」全部 ${group.totalCount} 位角色`);
+      });
+
+      const disableAllBtn = el('button', 'stcl-btn stcl-btn-sm', '全关本册');
+      disableAllBtn.type = 'button';
+      disableAllBtn.addEventListener('click', () => {
+        setCharsEnabledForCard(group.items.map((i) => i.id), false, cardKey);
+        rerender();
+        window.toastr?.info?.(`已在本卡关闭「${group.label}」全部 ${group.totalCount} 位角色`);
+      });
+
+      groupActions.append(enableAllBtn, disableAllBtn);
+      groupHead.append(toggleBtn, groupActions);
+      groupCard.appendChild(groupHead);
+
+      if (isExpanded) {
+        const groupBody = el('div', 'stcl-wb-group-body');
+
+        group.items.forEach((item) => {
+          const isEditing = state.editingCharIds.has(item.id);
+          const rowCard = el('div', `stcl-char-row-card${isEditing ? ' is-editing' : ''}`);
+
+          // 第二层：默认紧凑一行（左侧开关 + 角色名与简览 + 右侧编辑按钮）
+          const compactRow = el('div', 'stcl-char-compact');
+          const enableCb = document.createElement('input');
+          enableCb.type = 'checkbox';
+          enableCb.className = 'stcl-switch';
+          enableCb.checked = enabledSet.has(item.id);
+          enableCb.setAttribute('aria-label', `本卡启用 ${item.name || '未命名角色'}`);
+
+          const metaBtn = el('button', 'stcl-char-meta');
+          metaBtn.type = 'button';
+          const nameEl = el('span', 'stcl-char-name', item.name || '未命名角色');
+          const makeSubText = (aliasesArr, appStr) => {
+            if (Array.isArray(aliasesArr) && aliasesArr.length > 0) {
+              return `别名：${aliasesArr.join('、')}`;
+            }
+            const trimmedApp = String(appStr || '').trim();
+            if (trimmedApp) return trimmedApp.length > 26 ? `${trimmedApp.slice(0, 26)}…` : trimmedApp;
+            return '点右侧「编辑」补充外貌';
+          };
+          const subEl = el('span', 'stcl-char-sub', makeSubText(item.aliases, item.appearance));
+          metaBtn.append(nameEl, subEl);
+
+          const editBtn = el('button', 'stcl-btn stcl-btn-sm', isEditing ? '收起' : '编辑');
+          editBtn.type = 'button';
+
+          const toggleEdit = () => {
+            if (state.editingCharIds.has(item.id)) {
+              state.editingCharIds.delete(item.id);
+            } else {
+              state.editingCharIds.add(item.id);
+            }
+            rerender();
+          };
+          metaBtn.addEventListener('click', toggleEdit);
+          editBtn.addEventListener('click', toggleEdit);
+
+          enableCb.addEventListener('change', () => {
+            setCharEnabledForCard(item.id, enableCb.checked, cardKey);
+            if (enableCb.checked) enabledSet.add(item.id);
+            else enabledSet.delete(item.id);
+            updateSummary();
+            if (state.onlyEnabled && !enableCb.checked) {
+              rerender();
+              return;
+            }
+            const groupEnabledNow = group.items.filter((x) => enabledSet.has(x.id)).length;
+            countEl.textContent = `已启 ${groupEnabledNow}/${group.totalCount}`;
+            countEl.className = `stcl-pill ${groupEnabledNow > 0 ? 'pos' : ''}`.trim();
+          });
+
+          compactRow.append(enableCb, metaBtn, editBtn);
+          rowCard.appendChild(compactRow);
+
+          // 展开编辑面板（4 格视觉字段 + 所属世界书归属整理）
+          if (isEditing) {
+            const editor = el('div', 'stcl-char-editor');
+
+            const topRow = el('div', 'stcl-char-top');
+            const nameInput = isolateField(el('input', 'stcl-input'));
+            nameInput.placeholder = '角色姓名';
+            nameInput.value = item.name || '';
+            nameInput.setAttribute('aria-label', '角色姓名');
+
+            const saveState = el('span', 'stcl-pill pos', '已保存');
+            topRow.append(nameInput, saveState);
+
+            const fieldsWrap = el('div', 'stcl-char-fields');
+
+            // 所属世界书整理字段（老角色可一键归类或新建分类）
+            const wbField = el('div', 'stcl-field');
+            wbField.appendChild(el('label', 'stcl-label', '所属世界书（可将老角色整理到对应书架）'));
+            const wbAssignRow = el('div', 'stcl-wb-assign-row');
+            const wbSelectInput = isolateField(el('select', 'stcl-select'));
+
+            const ungroupedOpt = document.createElement('option');
+            ungroupedOpt.value = '';
+            ungroupedOpt.textContent = UNGROUPED_WORLDBOOK_LABEL;
+            wbSelectInput.appendChild(ungroupedOpt);
+
+            knownWorldbooks.forEach((wbName) => {
+              const opt = document.createElement('option');
+              opt.value = wbName;
+              opt.textContent = wbName;
+              wbSelectInput.appendChild(opt);
+            });
+
+            const customOpt = document.createElement('option');
+            customOpt.value = '__custom__';
+            customOpt.textContent = '＋ 自定义新世界书名…';
+            wbSelectInput.appendChild(customOpt);
+
+            const curWb = normalizeWorldbookName(item.worldbook);
+            wbSelectInput.value = curWb;
+
+            const customWbInput = isolateField(el('input', 'stcl-input'));
+            customWbInput.placeholder = '输入新的世界书名称，保存后自动归类';
+            customWbInput.style.display = 'none';
+
+            wbAssignRow.append(wbSelectInput, customWbInput);
+            wbField.appendChild(wbAssignRow);
+
+            const aliasField = el('div', 'stcl-field');
+            aliasField.appendChild(el('label', 'stcl-label', '识别别名（逗号隔开，如：师尊, 宫主）'));
+            const aliasInput = isolateField(el('input', 'stcl-input'));
+            aliasInput.placeholder = '用于从剧情正文自动识别人物身份';
+            aliasInput.value = Array.isArray(item.aliases) ? item.aliases.join(', ') : '';
+            aliasField.appendChild(aliasInput);
+
+            const appField = el('div', 'stcl-field');
+            appField.appendChild(el('label', 'stcl-label', '固定容貌与体态（始终带入，不限字数）'));
+            const appInput = isolateField(el('textarea', 'stcl-textarea'));
+            appInput.placeholder = '视觉年龄、脸型眉眼、瞳色、发色发型与发饰、肤色、身材轮廓等固定特征';
+            appInput.value = item.appearance || '';
+            appField.appendChild(appInput);
+
+            const outfitGrid = el('div', 'stcl-outfit-grid');
+
+            const upperField = el('div', 'stcl-field');
+            upperField.appendChild(el('label', 'stcl-label', '默认上装（近景与全身带入）'));
+            const upperInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
+            upperInput.placeholder = '上衣款式、领口袖口、领结配饰、外套配色等';
+            upperInput.value = item.upperOutfit || '';
+            upperField.appendChild(upperInput);
+
+            const lowerField = el('div', 'stcl-field');
+            lowerField.appendChild(el('label', 'stcl-label', '默认下装与鞋袜（仅中景/全身带入）'));
+            const lowerInput = isolateField(el('textarea', 'stcl-textarea stcl-textarea-compact'));
+            lowerInput.placeholder = '裙裤款式长度、袜子质地配色、鞋履细节';
+            lowerInput.value = item.lowerOutfit || '';
+            lowerField.appendChild(lowerInput);
+
+            outfitGrid.append(upperField, lowerField);
+
+            const nsfwField = el('div', 'stcl-field');
+            nsfwField.appendChild(el('label', 'stcl-label', '亲密/褪衣补充（可选，亲密场景带入）'));
+            const nsfwInput = isolateField(el('input', 'stcl-input'));
+            nsfwInput.placeholder = '褪衣后的体态肌肤、内衣或贴身细节（日常可留空）';
+            nsfwInput.value = item.nsfwBody || '';
+            nsfwField.appendChild(nsfwInput);
+
+            fieldsWrap.append(wbField, aliasField, appField, outfitGrid, nsfwField);
+
+            const footRow = el('div', 'stcl-char-foot');
+            const footTip = el('span', 'stcl-hint', `当前归属：${curWb || UNGROUPED_WORLDBOOK_LABEL}`);
+            const actionWrap = el('div', 'stcl-char-actions');
+            const delBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删除');
+            delBtn.type = 'button';
+            const saveBtn = el('button', 'stcl-btn stcl-btn-primary stcl-btn-sm', '保存');
+            saveBtn.type = 'button';
+
+            let armedDelete = false;
+            let delTimer = null;
+
+            const markDirty = () => {
+              saveState.textContent = '待保存';
+              saveState.className = 'stcl-pill warn';
+            };
+            wbSelectInput.addEventListener('change', () => {
+              const isCustom = wbSelectInput.value === '__custom__';
+              customWbInput.style.display = isCustom ? '' : 'none';
+              if (isCustom) customWbInput.focus();
+              markDirty();
+            });
+            customWbInput.addEventListener('input', markDirty);
+            nameInput.addEventListener('input', markDirty);
+            aliasInput.addEventListener('input', markDirty);
+            appInput.addEventListener('input', markDirty);
+            upperInput.addEventListener('input', markDirty);
+            lowerInput.addEventListener('input', markDirty);
+            nsfwInput.addEventListener('input', markDirty);
+
+            const commitSave = (silentToast = false) => {
+              const rawNextWb = wbSelectInput.value === '__custom__' ? customWbInput.value : wbSelectInput.value;
+              const nextWb = normalizeWorldbookName(rawNextWb);
+              const prevWb = normalizeWorldbookName(item.worldbook);
+              const saved = saveVaultCharacter({
+                id: item.id,
+                name: nameInput.value,
+                worldbook: nextWb,
+                aliases: aliasInput.value,
+                appearance: appInput.value,
+                upperOutfit: upperInput.value,
+                lowerOutfit: lowerInput.value,
+                nsfwBody: nsfwInput.value,
+              });
+              saveState.textContent = '已保存';
+              saveState.className = 'stcl-pill pos';
+              if (!silentToast) {
+                window.toastr?.success?.(
+                  nextWb !== prevWb
+                    ? `已保存并移至「${nextWb || UNGROUPED_WORLDBOOK_LABEL}」`
+                    : `已保存角色「${nameInput.value.trim() || '未命名角色'}」`
+                );
+              }
+              if (nextWb !== prevWb) {
+                state.expandedBooks.add(nextWb);
+                rerender();
+              } else if (saved) {
+                nameEl.textContent = saved.name || '未命名角色';
+                subEl.textContent = makeSubText(saved.aliases, saved.appearance);
+                enableCb.setAttribute('aria-label', `本卡启用 ${saved.name || '未命名角色'}`);
+              }
+            };
+
+            saveCallbacks.push(commitSave);
+            saveBtn.addEventListener('click', () => commitSave(false));
+
+            delBtn.addEventListener('click', () => {
+              if (!armedDelete) {
+                armedDelete = true;
+                delBtn.textContent = '确认删除';
+                delBtn.classList.add('armed');
+                delTimer = setTimeout(() => {
+                  armedDelete = false;
+                  delBtn.textContent = '删除';
+                  delBtn.classList.remove('armed');
+                }, 3000);
+                return;
+              }
+              if (delTimer) clearTimeout(delTimer);
+              state.editingCharIds.delete(item.id);
+              deleteVaultCharacter(item.id);
+              rerender();
+              window.toastr?.info?.(`已删除角色「${item.name}」`);
+            });
+
+            actionWrap.append(delBtn, saveBtn);
+            footRow.append(footTip, actionWrap);
+            editor.append(topRow, fieldsWrap, footRow);
+            rowCard.appendChild(editor);
+          }
+
+          groupBody.appendChild(rowCard);
         });
-        saveState.textContent = '已保存';
-        saveState.className = 'stcl-pill pos';
-        if (!silentToast) {
-          window.toastr?.success?.(`已保存角色「${nameInput.value.trim() || '未命名角色'}」`);
-        }
-      };
 
-      saveCallbacks.push(commitSave);
-      saveBtn.addEventListener('click', () => commitSave(false));
+        groupCard.appendChild(groupBody);
+      }
 
-      delBtn.addEventListener('click', () => {
-        if (!armedDelete) {
-          armedDelete = true;
-          delBtn.textContent = '确认删除';
-          delBtn.classList.add('armed');
-          delTimer = setTimeout(() => {
-            armedDelete = false;
-            delBtn.textContent = '删除';
-            delBtn.classList.remove('armed');
-          }, 3000);
-          return;
-        }
-        if (delTimer) clearTimeout(delTimer);
-        deleteVaultCharacter(item.id);
-        renderVaultList(container, summaryBadge);
-        window.toastr?.info?.(`已删除角色「${item.name}」`);
-      });
-
-      actionWrap.append(delBtn, saveBtn);
-      footRow.append(enableLbl, actionWrap);
-      card.append(topRow, fieldsWrap, footRow);
-      container.appendChild(card);
+      container.appendChild(groupCard);
     });
 
     return saveCallbacks;
@@ -2871,7 +3239,7 @@
     }
 
     // =====================================================
-    // Tab 1: 角色卷宗（跨卡复用 + 编辑保存 + 折叠世界书提取）
+    // Tab 1: 角色卷宗（按世界书分册收纳 + 紧凑一行开关 + 折叠世界书提取）
     // =====================================================
     const paneChars = tabPanes.chars;
     const toolbar = el('div', 'stcl-toolbar');
@@ -2884,17 +3252,48 @@
     vaultActionRow.append(addCharBtn, saveAllBtn);
     toolbar.append(summaryBadge, vaultActionRow);
 
+    const vaultUiState = {
+      initializedForCard: null,
+      expandedBooks: new Set(),
+      editingCharIds: new Set(),
+      onlyEnabled: false,
+      rerender: null,
+    };
+
+    const filterRow = el('div', 'stcl-vault-filter-row');
+    const filterHint = el('div', 'stcl-hint', '按世界书分册整理；打开“本卡启用”的角色会在生图时按人名匹配。');
+    const onlyEnabledLbl = el('label', 'stcl-switch-label stcl-filter-switch');
+    const onlyEnabledCb = document.createElement('input');
+    onlyEnabledCb.type = 'checkbox';
+    onlyEnabledCb.className = 'stcl-switch';
+    onlyEnabledCb.checked = false;
+    onlyEnabledLbl.append(onlyEnabledCb, document.createTextNode('仅看本卡已启'));
+    filterRow.append(filterHint, onlyEnabledLbl);
+
     const vaultListBox = el('div', 'stcl-char-list');
     let currentSaveCallbacks = [];
     const syncVaultView = () => {
-      currentSaveCallbacks = renderVaultList(vaultListBox, summaryBadge);
+      currentSaveCallbacks = renderVaultList(vaultListBox, summaryBadge, vaultUiState);
     };
+    vaultUiState.rerender = syncVaultView;
     refreshOpenVaultUi = syncVaultView;
 
-    addCharBtn.addEventListener('click', () => {
-      saveVaultCharacter({ name: '新角色', aliases: [], appearance: '' }, { enableForCurrentCard: true });
+    onlyEnabledCb.addEventListener('change', () => {
+      vaultUiState.onlyEnabled = onlyEnabledCb.checked;
       syncVaultView();
-      const firstInput = vaultListBox.querySelector('.stcl-input');
+    });
+
+    addCharBtn.addEventListener('click', () => {
+      const openNamedBook = Array.from(vaultUiState.expandedBooks).find((b) => normalizeWorldbookName(b));
+      const targetBook = openNamedBook || getCurrentCardWorldbookContext().defaultWorldbook || '';
+      const created = saveVaultCharacter(
+        { name: '新角色', worldbook: targetBook, aliases: [], appearance: '' },
+        { enableForCurrentCard: true }
+      );
+      vaultUiState.expandedBooks.add(targetBook);
+      if (created?.id) vaultUiState.editingCharIds.add(created.id);
+      syncVaultView();
+      const firstInput = vaultListBox.querySelector('.stcl-char-editor .stcl-input');
       if (firstInput) {
         firstInput.focus();
         firstInput.select?.();
@@ -2902,8 +3301,12 @@
     });
 
     saveAllBtn.addEventListener('click', () => {
+      if (currentSaveCallbacks.length === 0) {
+        window.toastr?.info?.('当前没有展开编辑中的角色（点击角色右侧「编辑」可修改）');
+        return;
+      }
       currentSaveCallbacks.forEach((fn) => fn(true));
-      window.toastr?.success?.(`已保存全部 ${currentSaveCallbacks.length} 位角色档案`);
+      window.toastr?.success?.(`已保存当前展开的 ${currentSaveCallbacks.length} 位角色档案`);
     });
 
     // 折叠世界书提取区
@@ -3025,15 +3428,26 @@
           throw new Error(`模型返回中未找到有效角色外貌字段（原文前 120 字：${raw.slice(0, 120)}）`);
         }
 
-        const existingByName = new Map(
-          settings.characterVault.map((c) => [String(c.name || '').trim().toLowerCase(), c])
-        );
+        const targetBook = getSourceWorldbookName(src);
+        const targetBookKey = targetBook.toLowerCase();
         for (const item of list) {
-          const matched = existingByName.get(item.name.trim().toLowerCase());
+          const itemNameKey = item.name.trim().toLowerCase();
+          const matched =
+            settings.characterVault.find(
+              (c) =>
+                normalizeWorldbookName(c.worldbook).toLowerCase() === targetBookKey &&
+                String(c.name || '').trim().toLowerCase() === itemNameKey
+            ) ||
+            settings.characterVault.find(
+              (c) =>
+                !normalizeWorldbookName(c.worldbook) &&
+                String(c.name || '').trim().toLowerCase() === itemNameKey
+            );
           saveVaultCharacter(
             {
               id: matched?.id,
               name: item.name,
+              worldbook: targetBook,
               aliases: item.aliases,
               appearance: item.appearance,
               upperOutfit: item.upperOutfit,
@@ -3043,11 +3457,13 @@
             { enableForCurrentCard: true }
           );
         }
+        vaultUiState.expandedBooks.add(targetBook);
         syncVaultView();
-        const okMsg = `提取成功：已存入卷宗并启用 ${list.length} 位角色，可直接在上方修改后点保存。`;
+        const bookLabel = targetBook || UNGROUPED_WORLDBOOK_LABEL;
+        const okMsg = `提取成功：已存入「${bookLabel}」并启用 ${list.length} 位角色，点角色右侧「编辑」可微调。`;
         charStatus.set(okMsg, 'ok');
         recordDiag({ status: okMsg });
-        window.toastr?.success?.(`已存入卷宗并启用 ${list.length} 位角色`);
+        window.toastr?.success?.(`已存入「${bookLabel}」并启用 ${list.length} 位角色`);
       } catch (err) {
         const errMsg = `提取失败：${err.message || err}`;
         charStatus.set(`${errMsg}\n（请确认“轻量编导”页已填好地址并测试连接通过）`, 'err');
@@ -3063,7 +3479,7 @@
     wbDetails.append(wbSummary, wbInner);
     paneChars.append(
       toolbar,
-      el('div', 'stcl-hint', '所有角色跨角色卡通用。打开“本卡启用”的档案会在生图时按人名匹配；修改外貌后记得点击保存。'),
+      filterRow,
       vaultListBox,
       wbDetails
     );
