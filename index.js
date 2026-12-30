@@ -38,7 +38,7 @@
   ].join('\n');
 
   const DEFAULT_SLOT_PLAN_PROMPT = [
-    '你是冷静、客观、直白的写实摄影场记与分镜编导，负责阅读一段已清洗的小说剧情，挑选 2~3 个最具画面感的时刻，输出结构化分镜 JSON，供后续自动拼装并发送给中文自然语言写实大模型（MOSS-Image / Z-Image）。',
+    '你是冷静、客观、直白的写实摄影场记与分镜编导，负责阅读一段已清洗的小说剧情，根据正文篇幅与下方用户消息中给出的【建议插图张数】挑选对应数量最具画面感的时刻，输出结构化分镜 JSON，供后续自动拼装并发送给中文自然语言写实大模型（MOSS-Image / Z-Image）。',
     '',
     '【一、反文学腔与禁止古风暗喻铁律（最高优先级，违反必出鬼图）】',
     '1. 生图模型看不懂古风修辞、诗词隐喻和含蓄代称，看到比喻会按字面硬画成水果或风景！严禁直接照搬原文里的以下暗喻词：',
@@ -75,7 +75,7 @@
     '    }',
     '  ]',
     '}',
-    '3. 【选点优先级铁律：NSFW / 亲密场景绝对优先】：按正文长度挑选 2~3 个不同段落节点（若正文不足 3 段则输出 1 个）。只要本轮正文中出现成年人亲密接触、宽衣褪衫、半裸或全裸、爱抚挑逗、口交、插入交合、高潮反应或事后赤裸温存等 NSFW 情节，必须优先把全部或绝大多数插图位分配给这些核心 NSFW 动作段落（若存在前戏挑逗 → 深入交合/体位变化 → 高潮或事后赤裸依偎等递进瞬间，优先按递进把 2~3 个插图位全部落在这类高张力 NSFW 节点上）！严禁刻意绕开 NSFW 段落去挑选开头铺垫、纯对话、端茶倒水或窗外风景等清淡过场段落来凑数；只有当整轮正文确实没有任何亲密或裸露情节（或 NSFW 段落仅有 1 处）时，剩余名额才分配给最具张力的日常或对峙画面。',
+    '3. 【张数自适应与 NSFW 绝对优先铁律】：必须严格参照下方用户消息中给出的【建议插图张数】挑选不同段落节点（短文 1~3 处；2000~2500 字左右的长文可均匀挑选 4~6 处，更长篇幅最多 8 处，分散在全文不同关键节点，不要全部挤在开头）。只要本轮正文中出现成年人亲密接触、宽衣褪衫、半裸或全裸、爱抚挑逗、口交、插入交合、高潮反应或事后赤裸温存等 NSFW 情节，必须优先把全部或绝大多数插图位分配给这些核心 NSFW 动作段落（若存在前戏挑逗 → 深入交合/体位变化 → 细节交互 → 高潮或事后赤裸依偎等递进瞬间，优先按剧情递进把名额落在这类高张力 NSFW 节点上）！严禁刻意绕开 NSFW 段落去挑选开头铺垫、纯对话、端茶倒水或窗外风景等清淡过场段落来凑数；只有当整轮正文确实没有任何亲密或裸露情节（或 NSFW 段落数量不足建议张数）时，剩余名额才分配给最具张力的日常或对峙画面。',
     '',
     '【三、镜头景别、多人锚定与防止画崩五大死规矩】',
     '4. 【禁止默认衣服和脱衣状态打架】：只要剧情出现脱掉袜子、掀起裙摆露下身、解开衣襟露胸或半裸，characters 中的 outfit_mode 必须填 "partial"，并在 clothing_state 中写清到底哪半身穿着什么、哪半身赤裸；如果全身不着寸缕，必须填 "nude" 并写清全身赤裸；只有完全穿着默认装束才填 "default"。',
@@ -86,10 +86,11 @@
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
-    settingsVersion: 6,
+    settingsVersion: 7,
     enabled: true,
     showFloatingBall: true,
     autoAnalyzeOnReply: false,
+    autoContinueGenerate: false,
     showBottomAnalyzeBtn: true,
     llmTransport: 'st_proxy',
     llmBaseUrl: '',
@@ -858,6 +859,62 @@
     return /^stcl_/i.test(base);
   }
 
+  function computeRecommendedSlotRange(charCount, paragraphCount) {
+    const chars = Math.max(0, Number(charCount) || 0);
+    const paras = Math.max(1, Number(paragraphCount) || 1);
+    let rawMin = 1;
+    let rawMax = 1;
+    let rawCap = 2;
+    if (chars < 300 || paras <= 2) {
+      rawMin = 1;
+      rawMax = 1;
+      rawCap = 2;
+    } else if (chars < 700) {
+      rawMin = 2;
+      rawMax = 2;
+      rawCap = 3;
+    } else if (chars < 1200) {
+      rawMin = 2;
+      rawMax = 3;
+      rawCap = 4;
+    } else if (chars < 1800) {
+      rawMin = 3;
+      rawMax = 4;
+      rawCap = 5;
+    } else if (chars < 2300) {
+      rawMin = 4;
+      rawMax = 5;
+      rawCap = 6;
+    } else if (chars < 3000) {
+      rawMin = 5;
+      rawMax = 6;
+      rawCap = 7;
+    } else {
+      rawMin = 6;
+      rawMax = 8;
+      rawCap = 8;
+    }
+    const hardCap = Math.min(rawCap, paras);
+    const max = Math.min(rawMax, hardCap);
+    const min = Math.min(rawMin, max);
+    const label = min === max ? `${min}` : `${min}~${max}`;
+    return { min, max, hardCap, label };
+  }
+
+  function buildAutoContinueIndices(slots, startIndex) {
+    if (!Array.isArray(slots)) return [];
+    const start = Number(startIndex);
+    if (!Number.isInteger(start) || start < 0) return [];
+    const out = [];
+    for (let i = start + 1; i < slots.length; i += 1) {
+      const s = slots[i];
+      if (!s) continue;
+      const hasImgs = Array.isArray(s.images) && s.images.length > 0;
+      if (!hasImgs) out.push(i);
+    }
+    return out;
+  }
+
   if (typeof globalThis !== 'undefined') {
     globalThis.__ST_COMFY_LITE_TEST_HOOKS__ = {
       DEFAULT_CHAR_EXTRACT_PROMPT,
@@ -884,6 +941,8 @@
       formatElapsedSeconds,
       normalizeServerImagePath,
       isPluginGeneratedImageName,
+      computeRecommendedSlotRange,
+      buildAutoContinueIndices,
     };
   }
 
@@ -900,6 +959,7 @@
   let isGeneratingFlag = false;
   let isSelfRendering = false;
   let activeGpuJob = null; // { key, abortController }
+  let autoContinueQueue = null; // { mesId, pendingIndices: number[] }
   let renderDebounceTimer = null;
   let autoAnalyzeTimer = null;
   const analyzingKeys = new Set();
@@ -955,10 +1015,13 @@
       migrateCharacterVault(target);
       migrateWorkflowPresets(target);
     }
-    if (prevVer < 6) {
-      // v1.7.1：覆盖升级分镜选点提示词（情节存在 NSFW 场景时优先分配给 NSFW 核心动作段落）
+    if (prevVer < 7) {
+      // v1.8.0：覆盖升级分镜提示词（支持长文动态多槽位 5~6+ 张 + NSFW 场景绝对优先）
       target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
-      target.settingsVersion = 6;
+      if (typeof target.autoContinueGenerate !== 'boolean') {
+        target.autoContinueGenerate = false;
+      }
+      target.settingsVersion = 7;
       try {
         ctx.saveSettingsDebounced?.();
       } catch (_err) {}
@@ -1626,7 +1689,10 @@
     if (numbered.length > MAX_CLEAN_LEN_FOR_SLOT_LLM) {
       numbered = numbered.slice(0, MAX_CLEAN_LEN_FOR_SLOT_LLM);
     }
-    blocks.push(`【本轮待配图正文（共 ${cleanRes.paragraphs.length} 段，请按段落编号选 2~3 处输出 slots；若正文中包含成年人亲密、褪衣、裸露或性交等 NSFW 情节，必须优先把插图位分配给这些核心 NSFW 动作段落，严禁刻意绕开去选纯对话或过场风景）】\n${numbered}`);
+    const slotRange = computeRecommendedSlotRange(cleanRes.cleanText.length, cleanRes.paragraphs.length);
+    blocks.push(
+      `【本轮待配图正文（共 ${cleanRes.cleanText.length} 字、${cleanRes.paragraphs.length} 段；建议插图张数：请按段落编号选 ${slotRange.label} 处不同节点输出 slots；若正文中包含成年人亲密、褪衣、裸露或性交等 NSFW 情节，必须优先把插图位分配给这些核心 NSFW 动作段落，严禁刻意绕开去选纯对话或过场风景）】\n${numbered}`
+    );
     return blocks.join('\n\n');
   }
 
@@ -1648,6 +1714,9 @@
     if (analyzingKeys.has(lockKey)) return;
 
     analyzingKeys.add(lockKey);
+    if (autoContinueQueue && autoContinueQueue.mesId === mesId) {
+      autoContinueQueue = null;
+    }
     const prevImagesBySlot = new Map();
     if (existing && Array.isArray(existing.slots)) {
       existing.slots.forEach((s) => {
@@ -1687,14 +1756,25 @@
       }
 
       const maxPara = cleanRes.paragraphs.length;
+      const slotRange = computeRecommendedSlotRange(cleanRes.cleanText.length, maxPara);
       const seenParas = new Set();
       const activeProfiles = getActiveProfiles();
       const slots = [];
-      for (const item of rawSlots.slice(0, 3)) {
+      const pickUnusedPara = (desired) => {
+        if (!seenParas.has(desired)) return desired;
+        for (let p = desired + 1; p <= maxPara; p += 1) {
+          if (!seenParas.has(p)) return p;
+        }
+        for (let p = desired - 1; p >= 1; p -= 1) {
+          if (!seenParas.has(p)) return p;
+        }
+        return desired;
+      };
+      for (const item of rawSlots.slice(0, slotRange.hardCap)) {
         let pIdx = parseInt(item.after_paragraph, 10);
         if (!Number.isFinite(pIdx) || pIdx < 1) pIdx = 1;
         if (pIdx > maxPara) pIdx = maxPara;
-        if (seenParas.has(pIdx) && pIdx < maxPara) pIdx += 1;
+        pIdx = pickUnusedPara(pIdx);
         seenParas.add(pIdx);
 
         const assembled = assembleSlotPrompt(item, activeProfiles);
@@ -1712,6 +1792,8 @@
           activeIndex: oldImgs.length > 0 ? oldImgs.length - 1 : 0,
         });
       }
+
+      slots.sort((a, b) => (a.after_paragraph || 0) - (b.after_paragraph || 0));
 
       if (slots.length === 0) {
         throw new Error('未能解析出有效的生图提示词段落');
@@ -1923,7 +2005,18 @@
     throw new Error('ComfyUI 生图超时');
   }
 
-  async function triggerSlotGenerate(mesId, slotIndex) {
+  function stopAutoContinueQueue(targetMesId = null, { notify = false } = {}) {
+    if (!autoContinueQueue) return;
+    if (targetMesId !== null && autoContinueQueue.mesId !== targetMesId) return;
+    const prevMesId = autoContinueQueue.mesId;
+    autoContinueQueue = null;
+    renderMessageSlots(prevMesId);
+    if (notify) {
+      window.toastr?.info?.('已停止后续自动延续生图（当前正在画的这张不受影响）');
+    }
+  }
+
+  async function triggerSlotGenerate(mesId, slotIndex, { allowContinue = true, fromQueue = false } = {}) {
     if (activeGpuJob) {
       window.toastr?.info?.('电脑正在画上一张图，请稍等或先点取消');
       return;
@@ -1932,13 +2025,27 @@
     const settings = getSettings();
     const baseUrl = String(settings.comfyUrl || '').trim().replace(/\/+$/, '');
     if (!baseUrl) {
+      autoContinueQueue = null;
       window.toastr?.warning?.('请先在设置中填写电脑 ComfyUI 局域网地址');
       return;
     }
 
     const record = getFloorRecord(mesId);
     const slot = record?.slots?.[slotIndex];
-    if (!slot) return;
+    if (!slot) {
+      autoContinueQueue = null;
+      return;
+    }
+
+    // 开启「自动延续生图」时，主动点击某张图则自动排队该图之后的未生图槽位
+    if (!fromQueue) {
+      if (allowContinue && settings.autoContinueGenerate) {
+        const nextIndices = buildAutoContinueIndices(record.slots, slotIndex);
+        autoContinueQueue = nextIndices.length > 0 ? { mesId, pendingIndices: nextIndices } : null;
+      } else {
+        autoContinueQueue = null;
+      }
+    }
 
     let prepared;
     const activePreset = getActiveWorkflowPreset();
@@ -1950,6 +2057,7 @@
         activePreset
       );
     } catch (err) {
+      autoContinueQueue = null;
       slot.error = err.message;
       setFloorRecord(mesId, record);
       renderMessageSlots(mesId);
@@ -1959,7 +2067,7 @@
 
     const abortController = new AbortController();
     const startedAt = Date.now();
-    activeGpuJob = { key: slot.id, abortController, startedAt, elapsedTimer: null };
+    activeGpuJob = { key: slot.id, abortController, startedAt, elapsedTimer: null, mesId };
     slot.error = '';
     setFloorRecord(mesId, record);
     renderMessageSlots(mesId);
@@ -1979,6 +2087,8 @@
       status: `生图中（seed=${prepared.seed}）...`,
     });
 
+    let succeeded = false;
+    let wasAborted = false;
     try {
       const rawDataUrl = settings.comfyTransport === 'direct'
         ? await runComfyDirect(baseUrl, prepared.workflowObj, abortController.signal)
@@ -2002,12 +2112,14 @@
         latestSlot.error = '';
         setFloorRecord(mesId, latestRec);
       }
+      succeeded = true;
       recordDiag({ status: `生图成功（seed=${prepared.seed}，耗时 ${formatElapsedSeconds(elapsedSec, true)}）` });
     } catch (err) {
+      wasAborted = err.name === 'AbortError' || String(err.message || '').includes('已取消');
       const latestRec = getFloorRecord(mesId) || record;
       const latestSlot = latestRec.slots?.[slotIndex];
       if (latestSlot) {
-        latestSlot.error = err.name === 'AbortError' ? '已取消生图' : (err.message || String(err));
+        latestSlot.error = wasAborted ? '已取消生图' : (err.message || String(err));
         setFloorRecord(mesId, latestRec);
       }
       recordDiag({ status: `生图失败: ${err.message || err}` });
@@ -2016,7 +2128,37 @@
         clearInterval(activeGpuJob.elapsedTimer);
       }
       activeGpuJob = null;
+
+      let nextIndexToRun = null;
+      const curSettings = getSettings();
+      if (succeeded && curSettings.autoContinueGenerate && autoContinueQueue && autoContinueQueue.mesId === mesId) {
+        const latestRec = getFloorRecord(mesId);
+        while (autoContinueQueue.pendingIndices.length > 0) {
+          const candidateIdx = autoContinueQueue.pendingIndices.shift();
+          const candidateSlot = latestRec?.slots?.[candidateIdx];
+          if (candidateSlot) {
+            nextIndexToRun = candidateIdx;
+            break;
+          }
+        }
+        if (autoContinueQueue.pendingIndices.length === 0) {
+          autoContinueQueue = null;
+        }
+      } else if (autoContinueQueue && autoContinueQueue.mesId === mesId) {
+        const hadPending = autoContinueQueue.pendingIndices.length > 0;
+        autoContinueQueue = null;
+        if (hadPending && !wasAborted && !succeeded) {
+          window.toastr?.warning?.('自动延续生图因出错已暂停，请检查电脑 ComfyUI 状态');
+        }
+      }
+
       renderMessageSlots(mesId);
+
+      if (nextIndexToRun !== null) {
+        setTimeout(() => {
+          triggerSlotGenerate(mesId, nextIndexToRun, { allowContinue: true, fromQueue: true });
+        }, 120);
+      }
     }
   }
 
@@ -2192,6 +2334,13 @@
     card.dataset.stclSlot = slot.id;
 
     const isRunning = activeGpuJob && activeGpuJob.key === slot.id;
+    const queuePos = autoContinueQueue && autoContinueQueue.mesId === mesId
+      ? autoContinueQueue.pendingIndices.indexOf(slotIndex)
+      : -1;
+    const isQueued = !isRunning && queuePos !== -1;
+    const pendingAfterCount = isRunning && autoContinueQueue && autoContinueQueue.mesId === mesId
+      ? autoContinueQueue.pendingIndices.length
+      : 0;
     const hasImages = Array.isArray(slot.images) && slot.images.length > 0;
     const idx = hasImages ? Math.max(0, Math.min(slot.images.length - 1, Number(slot.activeIndex) || 0)) : 0;
     if (hasImages) slot.activeIndex = idx;
@@ -2200,23 +2349,42 @@
 
     const bar = el('div', 'stcl-slot-bar');
 
-    const mainBtn = el(
-      'button',
-      'stcl-slot-main-btn',
-      isRunning ? `电脑绘图中 · ${slot.title || '剧情插图'}...` : `绘入此幕 · ${slot.title || '剧情插图'}`
-    );
+    const mainBtnText = isRunning
+      ? `电脑绘图中 · ${slot.title || '剧情插图'}...`
+      : isQueued
+        ? `排队待续画(${queuePos + 1}) · ${slot.title || '剧情插图'}`
+        : `绘入此幕 · ${slot.title || '剧情插图'}`;
+    const mainBtn = el('button', 'stcl-slot-main-btn', mainBtnText);
     mainBtn.type = 'button';
-    mainBtn.disabled = Boolean(isRunning);
-    mainBtn.addEventListener('click', () => triggerSlotGenerate(mesId, slotIndex));
+    mainBtn.disabled = Boolean(isRunning || isQueued);
+    mainBtn.addEventListener('click', () => triggerSlotGenerate(mesId, slotIndex, { allowContinue: true }));
 
     const tools = el('div', 'stcl-slot-tools');
     if (isRunning) {
       const liveElapsed = formatElapsedSeconds(Date.now() - (activeGpuJob.startedAt || Date.now())) || '0.0s';
       tools.appendChild(el('span', 'stcl-slot-elapsed is-running', `已用 ${liveElapsed}`));
+      if (pendingAfterCount > 0) {
+        const stopQueueBtn = el('button', 'stcl-btn stcl-btn-sm', `停续(余${pendingAfterCount})`);
+        stopQueueBtn.type = 'button';
+        stopQueueBtn.title = '让当前图片画完，但不再继续自动画后面的图';
+        stopQueueBtn.addEventListener('click', () => stopAutoContinueQueue(mesId, { notify: true }));
+        tools.appendChild(stopQueueBtn);
+      }
       const cancelBtn = el('button', 'stcl-btn stcl-btn-sm', '取消');
       cancelBtn.type = 'button';
-      cancelBtn.addEventListener('click', () => activeGpuJob?.abortController?.abort());
+      cancelBtn.addEventListener('click', () => {
+        if (autoContinueQueue && autoContinueQueue.mesId === mesId) {
+          autoContinueQueue = null;
+        }
+        activeGpuJob?.abortController?.abort();
+      });
       tools.appendChild(cancelBtn);
+    } else if (isQueued) {
+      tools.appendChild(el('span', 'stcl-slot-elapsed is-queued', `自动续画 #${queuePos + 1}`));
+      const stopQueueBtn = el('button', 'stcl-btn stcl-btn-sm', '停续');
+      stopQueueBtn.type = 'button';
+      stopQueueBtn.addEventListener('click', () => stopAutoContinueQueue(mesId, { notify: true }));
+      tools.appendChild(stopQueueBtn);
     } else if (curImg && typeof curImg.elapsedSec === 'number') {
       tools.appendChild(el('span', 'stcl-slot-elapsed', `耗时 ${formatElapsedSeconds(curImg.elapsedSec, true)}`));
     }
@@ -2302,8 +2470,8 @@
       const actions = el('div', 'stcl-slot-tools');
       const redrawBtn = el('button', 'stcl-btn stcl-btn-sm', '重画');
       redrawBtn.type = 'button';
-      redrawBtn.disabled = Boolean(isRunning);
-      redrawBtn.addEventListener('click', () => triggerSlotGenerate(mesId, slotIndex));
+      redrawBtn.disabled = Boolean(isRunning || isQueued);
+      redrawBtn.addEventListener('click', () => triggerSlotGenerate(mesId, slotIndex, { allowContinue: false }));
 
       const delBtn = el('button', 'stcl-btn stcl-btn-danger stcl-btn-sm', '删图');
       delBtn.type = 'button';
@@ -2352,6 +2520,7 @@
       status: record ? record.status : 'none',
       err: record ? (record.error || '') : '',
       gpuKey: activeGpuJob?.key || '',
+      queue: autoContinueQueue && autoContinueQueue.mesId === mesId ? autoContinueQueue.pendingIndices : [],
       slots: (record?.slots || []).map((s) => {
         const imgs = Array.isArray(s.images) ? s.images : [];
         const ai = s.activeIndex || 0;
@@ -3731,7 +3900,25 @@
         testComfyBtn.textContent = '测试电脑 ComfyUI 连接';
       }
     });
-    comfyConnCard.append(comfyUrlField.wrap, comfyTransWrap, testComfyBtn, comfyStatus.box);
+    const autoContinueCheckboxes = [];
+    const setAutoContinueSetting = (v) => {
+      settings.autoContinueGenerate = Boolean(v);
+      saveSettings();
+      autoContinueCheckboxes.forEach((cb) => {
+        if (cb.checked !== settings.autoContinueGenerate) cb.checked = settings.autoContinueGenerate;
+      });
+      if (!settings.autoContinueGenerate) {
+        stopAutoContinueQueue(null, { notify: false });
+      }
+    };
+
+    const comfyAutoContinue = mkCheck(
+      '自动延续生图（点某张「绘入此幕」后，自动依次画完其后所有未生成的图）',
+      Boolean(settings.autoContinueGenerate),
+      setAutoContinueSetting
+    );
+    autoContinueCheckboxes.push(comfyAutoContinue.cb);
+    comfyConnCard.append(comfyUrlField.wrap, comfyTransWrap, comfyAutoContinue.row, testComfyBtn, comfyStatus.box);
 
     // 多套 LoRA 工作流方案卡片
     const wfPresetCard = el('div', 'stcl-surface-card');
@@ -4275,6 +4462,13 @@
         renderAllDisplayedMessages();
       }).row
     );
+    const diagAutoContinue = mkCheck(
+      '自动延续生图（点击生成某张图后，自动按顺序画完其后所有未生成插图）',
+      Boolean(settings.autoContinueGenerate),
+      setAutoContinueSetting
+    );
+    autoContinueCheckboxes.push(diagAutoContinue.cb);
+    paneDiag.appendChild(diagAutoContinue.row);
     paneDiag.appendChild(
       mkCheck('AI 回复完自动调用轻量模型分析（默认关闭，仅手动点击）', settings.autoAnalyzeOnReply, (v) => {
         settings.autoAnalyzeOnReply = v;
@@ -4357,6 +4551,7 @@
   // =========================================================================
 
   function onChatChanged() {
+    autoContinueQueue = null;
     if (typeof refreshOpenVaultUi === 'function') {
       refreshOpenVaultUi();
     }

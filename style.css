@@ -1038,6 +1038,13 @@
   font-weight: 500;
 }
 
+.stcl-slot-elapsed.is-queued {
+  border-color: rgba(31, 92, 65, 0.35);
+  background-color: var(--stcl-pos-bg);
+  color: var(--stcl-pos-ink);
+  font-weight: 500;
+}
+
 .stcl-pager-elapsed {
   color: var(--stcl-faint);
 }
