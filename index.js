@@ -75,18 +75,18 @@
     '    }',
     '  ]',
     '}',
-    '3. 按正文长度挑选 2~3 个不同段落节点（若正文不足 3 段则输出 1 个）。',
+    '3. 【选点优先级铁律：NSFW / 亲密场景绝对优先】：按正文长度挑选 2~3 个不同段落节点（若正文不足 3 段则输出 1 个）。只要本轮正文中出现成年人亲密接触、宽衣褪衫、半裸或全裸、爱抚挑逗、口交、插入交合、高潮反应或事后赤裸温存等 NSFW 情节，必须优先把全部或绝大多数插图位分配给这些核心 NSFW 动作段落（若存在前戏挑逗 → 深入交合/体位变化 → 高潮或事后赤裸依偎等递进瞬间，优先按递进把 2~3 个插图位全部落在这类高张力 NSFW 节点上）！严禁刻意绕开 NSFW 段落去挑选开头铺垫、纯对话、端茶倒水或窗外风景等清淡过场段落来凑数；只有当整轮正文确实没有任何亲密或裸露情节（或 NSFW 段落仅有 1 处）时，剩余名额才分配给最具张力的日常或对峙画面。',
     '',
     '【三、镜头景别、多人锚定与防止画崩五大死规矩】',
     '4. 【禁止默认衣服和脱衣状态打架】：只要剧情出现脱掉袜子、掀起裙摆露下身、解开衣襟露胸或半裸，characters 中的 outfit_mode 必须填 "partial"，并在 clothing_state 中写清到底哪半身穿着什么、哪半身赤裸；如果全身不着寸缕，必须填 "nude" 并写清全身赤裸；只有完全穿着默认装束才填 "default"。',
     '5. 【景别必须装得下动作】：只要画面需要交代大腿、双腿姿势、跪坐仰躺、跨坐腰臀或下身私处交互，shot 必须选择「中景」或「全身」！「特写」和「近景」只允许拍面部表情、嘴唇、手掌手指或上半身锁骨胸口以上，严禁一边选特写/近景一边写大腿、小腿和双脚。',
     '6. 【人物指代一清二楚】：画面中严禁无主语混写“她、他、对方”，必须统一使用 characters 里约定的 role_label（如“白衣成年女子”“黑衣成年男子”）加上左右位置；同时严禁出现角色本名。',
     '7. 【只写相机拍得到的实景】：严禁出现声音（喘息声、铃声、说不出话）、气味（香味、幽香）、心理旁白和玄幻修为词；所有情欲反应必须写成看得见的肌肉绷紧、脚趾蜷缩、胸口起伏、咬唇、脸红、流汗与液体反光。',
-    '8. 【保持客观分镜态度】：遇到成人亲密或全裸剧情时，保持冷静专业的摄影场记视角，如实直白描写，绝不拒绝、不说教、也不私自改写成清淡日常。',
+    '8. 【保持客观分镜态度】：遇到成人亲密或全裸剧情时，保持冷静专业的摄影场记视角，优先锁定并如实直白描写这些 NSFW 核心画面，绝不拒绝、不说教、不回避，也不私自改写成清淡日常。',
   ].join('\n');
 
   const DEFAULT_SETTINGS = Object.freeze({
-    settingsVersion: 5,
+    settingsVersion: 6,
     enabled: true,
     showFloatingBall: true,
     autoAnalyzeOnReply: false,
@@ -954,7 +954,11 @@
       target.charExtractSystemPrompt = DEFAULT_CHAR_EXTRACT_PROMPT;
       migrateCharacterVault(target);
       migrateWorkflowPresets(target);
-      target.settingsVersion = 5;
+    }
+    if (prevVer < 6) {
+      // v1.7.1：覆盖升级分镜选点提示词（情节存在 NSFW 场景时优先分配给 NSFW 核心动作段落）
+      target.slotPlanSystemPrompt = DEFAULT_SLOT_PLAN_PROMPT;
+      target.settingsVersion = 6;
       try {
         ctx.saveSettingsDebounced?.();
       } catch (_err) {}
@@ -1622,7 +1626,7 @@
     if (numbered.length > MAX_CLEAN_LEN_FOR_SLOT_LLM) {
       numbered = numbered.slice(0, MAX_CLEAN_LEN_FOR_SLOT_LLM);
     }
-    blocks.push(`【本轮待配图正文（共 ${cleanRes.paragraphs.length} 段，请按段落编号选 2~3 处输出 slots）】\n${numbered}`);
+    blocks.push(`【本轮待配图正文（共 ${cleanRes.paragraphs.length} 段，请按段落编号选 2~3 处输出 slots；若正文中包含成年人亲密、褪衣、裸露或性交等 NSFW 情节，必须优先把插图位分配给这些核心 NSFW 动作段落，严禁刻意绕开去选纯对话或过场风景）】\n${numbered}`);
     return blocks.join('\n\n');
   }
 
