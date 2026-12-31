@@ -915,6 +915,120 @@
     return out;
   }
 
+  function normalizeTextForSnapshotMatch(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    return raw
+      .replace(/<UpdateVariable\b[^>]*>[\s\S]*?<\/UpdateVariable>/gi, '')
+      .replace(/<QfpStatusBar\s*\/?>/gi, '')
+      .replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '')
+      .replace(/\[心声[|｜][^\]\r\n]*\]/gi, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  function isSnapshotMatchingMessage(snapshot, currentMes) {
+    if (typeof snapshot !== 'string' || !snapshot.trim()) return true;
+    const a = normalizeTextForSnapshotMatch(snapshot);
+    const b = normalizeTextForSnapshotMatch(currentMes || '');
+    if (!a) return true;
+    if (!b) return false;
+    if (a === b) return true;
+    // 较短文本直接看包含关系或高重合度
+    const minLen = Math.min(a.length, b.length);
+    const maxLen = Math.max(a.length, b.length);
+    if (minLen < 12) {
+      return a.includes(b) || b.includes(a);
+    }
+    if (minLen / maxLen < 0.35) return false;
+
+    // 基于 2-gram 集合相似度（Dice 系数）：改错别字/微调句子仍 >= 0.75，重写新剧情通常 < 0.3
+    const buildBigrams = (str) => {
+      const set = new Set();
+      const limit = Math.min(str.length - 1, 2000);
+      for (let i = 0; i < limit; i += 1) {
+        set.add(str.slice(i, i + 2));
+      }
+      return set;
+    };
+    const setA = buildBigrams(a);
+    const setB = buildBigrams(b);
+    if (setA.size === 0 || setB.size === 0) return false;
+    let inter = 0;
+    for (const bg of setA) {
+      if (setB.has(bg)) inter += 1;
+    }
+    const dice = (2 * inter) / (setA.size + setB.size);
+    return dice >= 0.55;
+  }
+
+  function getMessageTextForSwipe(msg, swipeIdx) {
+    if (!msg || typeof msg !== 'object') return '';
+    if (Array.isArray(msg.swipes) && Number.isInteger(swipeIdx) && swipeIdx >= 0 && swipeIdx < msg.swipes.length) {
+      return String(msg.swipes[swipeIdx] || '');
+    }
+    const curSwipe = Number.isInteger(msg.swipe_id) ? msg.swipe_id : 0;
+    if (swipeIdx === curSwipe) return String(msg.mes || '');
+    return '';
+  }
+
+  function reconcileFloorMetadata(metaRoot, chat) {
+    if (!metaRoot || typeof metaRoot !== 'object' || !Array.isArray(chat)) {
+      return { changed: false, nextMeta: metaRoot || {} };
+    }
+    const entries = Object.entries(metaRoot);
+    if (entries.length === 0) return { changed: false, nextMeta: metaRoot };
+
+    const nextMeta = {};
+    const unmatched = [];
+    let changed = false;
+
+    // 第一轮：先保留原位依然与正文快照匹配的记录
+    for (const [key, rec] of entries) {
+      const m = /^(\d+):(\d+)$/.exec(key);
+      if (!m || !rec || typeof rec !== 'object') {
+        changed = true;
+        continue;
+      }
+      const idx = Number(m[1]);
+      const swipe = Number(m[2]);
+      const msg = idx < chat.length ? chat[idx] : null;
+      const text = getMessageTextForSwipe(msg, swipe);
+      if (msg && !msg.is_user && !msg.is_system && text && isSnapshotMatchingMessage(rec.mesSnapshot, text)) {
+        nextMeta[key] = rec;
+      } else {
+        unmatched.push({ key, idx, swipe, rec });
+      }
+    }
+
+    // 第二轮：为因删除中间楼层而位移的记录寻找新楼层位置，找不到的视为已删楼记录直接清除
+    for (const item of unmatched) {
+      const { rec, swipe } = item;
+      const hasSnap = typeof rec.mesSnapshot === 'string' && rec.mesSnapshot.trim().length > 0;
+      let relocatedKey = '';
+      if (hasSnap) {
+        for (let newIdx = 0; newIdx < chat.length; newIdx += 1) {
+          const msg = chat[newIdx];
+          if (!msg || msg.is_user || msg.is_system) continue;
+          const candidateKey = `${newIdx}:${swipe}`;
+          if (nextMeta[candidateKey]) continue;
+          const text = getMessageTextForSwipe(msg, swipe);
+          if (text && isSnapshotMatchingMessage(rec.mesSnapshot, text)) {
+            relocatedKey = candidateKey;
+            break;
+          }
+        }
+      }
+      if (relocatedKey) {
+        nextMeta[relocatedKey] = rec;
+        changed = true;
+      } else {
+        changed = true;
+      }
+    }
+
+    return { changed, nextMeta };
+  }
+
   if (typeof globalThis !== 'undefined') {
     globalThis.__ST_COMFY_LITE_TEST_HOOKS__ = {
       DEFAULT_CHAR_EXTRACT_PROMPT,
@@ -943,6 +1057,8 @@
       isPluginGeneratedImageName,
       computeRecommendedSlotRange,
       buildAutoContinueIndices,
+      isSnapshotMatchingMessage,
+      reconcileFloorMetadata,
     };
   }
 
@@ -1424,12 +1540,54 @@
     return `${mesId}:${swipeId}`;
   }
 
+  function deleteFloorRecord(mesId) {
+    const ctx = getCtx();
+    const metaRoot = ctx.chatMetadata?.[MODULE_NAME];
+    if (!metaRoot || typeof metaRoot !== 'object') return;
+    const key = getFloorStoreKey(mesId);
+    if (Object.hasOwn(metaRoot, key)) {
+      delete metaRoot[key];
+      Promise.resolve(ctx.saveMetadata?.()).catch(() => {});
+    }
+    if (autoContinueQueue && autoContinueQueue.mesId === mesId) {
+      autoContinueQueue = null;
+    }
+  }
+
+  function reconcileCurrentChatMetadata() {
+    const ctx = getCtx();
+    const metaRoot = ctx.chatMetadata?.[MODULE_NAME];
+    if (!metaRoot || typeof metaRoot !== 'object' || !Array.isArray(ctx.chat)) return false;
+    const { changed, nextMeta } = reconcileFloorMetadata(metaRoot, ctx.chat);
+    if (changed) {
+      ctx.chatMetadata[MODULE_NAME] = nextMeta;
+      Promise.resolve(ctx.saveMetadata?.()).catch(() => {});
+    }
+    return changed;
+  }
+
   function getFloorRecord(mesId) {
     const ctx = getCtx();
     const metaRoot = ctx.chatMetadata?.[MODULE_NAME];
     if (!metaRoot || typeof metaRoot !== 'object') return null;
-    const rec = metaRoot[getFloorStoreKey(mesId)];
-    return rec && typeof rec === 'object' ? rec : null;
+    const key = getFloorStoreKey(mesId);
+    const rec = metaRoot[key];
+    if (!rec || typeof rec !== 'object') return null;
+
+    // 校验正文快照：若该楼层已被删后重写或剧情被完全替换，自动作废旧幽灵记录
+    const msg = ctx.chat?.[mesId];
+    const isBusy = analyzingKeys.has(key) || (activeGpuJob && activeGpuJob.mesId === mesId);
+    if (!isBusy && rec.status !== 'analyzing' && msg && typeof msg.mes === 'string' && typeof rec.mesSnapshot === 'string' && rec.mesSnapshot.trim()) {
+      if (!isSnapshotMatchingMessage(rec.mesSnapshot, msg.mes)) {
+        delete metaRoot[key];
+        if (autoContinueQueue && autoContinueQueue.mesId === mesId) {
+          autoContinueQueue = null;
+        }
+        Promise.resolve(ctx.saveMetadata?.()).catch(() => {});
+        return null;
+      }
+    }
+    return rec;
   }
 
   function setFloorRecord(mesId, record) {
@@ -2322,7 +2480,7 @@
   function findNarrativeParagraphs(mesTextEl) {
     const candidates = Array.from(mesTextEl.querySelectorAll('p'));
     return candidates.filter((p) => {
-      if (p.closest('.stcl-slot, [data-qfp-hud], .qfp-hud-root, .qfp-thought, .qfp-thought-streaming, [data-qfp-thought], pre, code, style, script, iframe')) {
+      if (p.closest('.stcl-slot, .stcl-floor-actions, [data-qfp-hud], .qfp-hud-root, .qfp-thought, .qfp-thought-streaming, [data-qfp-thought], pre, code, style, script, iframe')) {
         return false;
       }
       return p.textContent.trim().length > 0;
@@ -2554,7 +2712,7 @@
     const record = getFloorRecord(mesId);
     const sig = computeFloorRenderSig(mesId, settings, record);
     const hasMounted = Boolean(
-      mesText.querySelector(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar')
+      mesText.querySelector(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar, :scope .stcl-floor-actions')
     );
 
     // 签名未变且 DOM 还在时直接跳过，避免无意义删建 DOM 导致输入失焦或手机卡顿
@@ -2570,7 +2728,7 @@
       }
 
       // 先清理旧插槽、触发条再按段落顺序锚定插入
-      mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar').forEach((n) => n.remove());
+      mesText.querySelectorAll(':scope .stcl-slot, :scope .stcl-floor-notice, :scope .stcl-trigger-bar, :scope .stcl-floor-actions').forEach((n) => n.remove());
       mesText.dataset.stclSig = sig;
       if (!settings.enabled) return;
 
@@ -2652,6 +2810,45 @@
         } else {
           mesText.appendChild(node);
         }
+      }
+
+      // 本楼已有插图位时，在底部留一个轻量操作条，随时可一键重新分析或清空插图位
+      const floorBar = el('div', 'stcl-floor-actions');
+      const reanalyzeBtn = el('button', 'stcl-btn stcl-btn-sm', '重新分析本楼');
+      reanalyzeBtn.type = 'button';
+      reanalyzeBtn.addEventListener('click', () => analyzeMessageSlots(mesId, { force: true }));
+
+      const clearFloorBtn = el('button', 'stcl-btn stcl-btn-sm stcl-btn-danger', '清空插图位');
+      clearFloorBtn.type = 'button';
+      let armedClear = false;
+      let clearTimer = null;
+      clearFloorBtn.addEventListener('click', () => {
+        if (!armedClear) {
+          armedClear = true;
+          clearFloorBtn.textContent = '确认清空';
+          clearFloorBtn.classList.add('armed');
+          clearTimer = setTimeout(() => {
+            armedClear = false;
+            clearFloorBtn.textContent = '清空插图位';
+            clearFloorBtn.classList.remove('armed');
+          }, 3000);
+          return;
+        }
+        if (clearTimer) clearTimeout(clearTimer);
+        if (activeGpuJob && activeGpuJob.mesId === mesId) {
+          activeGpuJob.abortController?.abort();
+        }
+        deleteFloorRecord(mesId);
+        renderMessageSlots(mesId, { forceDom: true });
+        window.toastr?.info?.('已清空本楼插图提示词，可随时重新分析');
+      });
+
+      floorBar.append(reanalyzeBtn, clearFloorBtn);
+      const hudNode = mesText.querySelector('[data-qfp-hud], .qfp-hud-root');
+      if (hudNode && hudNode.parentElement === mesText) {
+        hudNode.insertAdjacentElement('beforebegin', floorBar);
+      } else {
+        mesText.appendChild(floorBar);
       }
     } finally {
       isSelfRendering = false;
@@ -4552,6 +4749,7 @@
 
   function onChatChanged() {
     autoContinueQueue = null;
+    reconcileCurrentChatMetadata();
     if (typeof refreshOpenVaultUi === 'function') {
       refreshOpenVaultUi();
     }
@@ -4607,10 +4805,22 @@
         }
       });
       eventSource.on(event_types.MESSAGE_UPDATED, (mesId) => {
-        renderMessageSlots(Number(mesId));
+        renderMessageSlots(Number(mesId), { forceDom: true });
       });
+      if (event_types.MESSAGE_EDITED) {
+        eventSource.on(event_types.MESSAGE_EDITED, (mesId) => {
+          renderMessageSlots(Number(mesId), { forceDom: true });
+        });
+      }
+      if (event_types.MESSAGE_DELETED) {
+        eventSource.on(event_types.MESSAGE_DELETED, () => {
+          autoContinueQueue = null;
+          reconcileCurrentChatMetadata();
+          scheduleRenderAll();
+        });
+      }
       eventSource.on(event_types.MESSAGE_SWIPED, (mesId) => {
-        renderMessageSlots(Number(mesId));
+        renderMessageSlots(Number(mesId), { forceDom: true });
       });
       eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     }
@@ -4620,8 +4830,8 @@
     if (chatEl && typeof MutationObserver !== 'undefined') {
       const isOwnNode = (node) =>
         node instanceof Element &&
-        (node.matches('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice, [data-stcl-analyze]') ||
-          Boolean(node.closest('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice')));
+        (node.matches('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice, .stcl-floor-actions, [data-stcl-analyze]') ||
+          Boolean(node.closest('.stcl-slot, .stcl-trigger-bar, .stcl-floor-notice, .stcl-floor-actions')));
 
       const observer = new MutationObserver((mutations) => {
         if (isSelfRendering) return;

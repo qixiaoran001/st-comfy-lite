@@ -39,6 +39,8 @@
 .stcl-slot *,
 .stcl-trigger-bar,
 .stcl-trigger-bar *,
+.stcl-floor-actions,
+.stcl-floor-actions *,
 .stcl-fab,
 .stcl-settings .stcl-btn,
 .stcl-settings .stcl-hint {
@@ -1157,6 +1159,15 @@
 .stcl-trigger-bar {
   margin: 10px 0 6px;
   display: flex;
+}
+
+.stcl-floor-actions {
+  margin: 10px 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .stcl-trigger-btn {
